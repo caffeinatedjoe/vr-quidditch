@@ -1707,7 +1707,7 @@ function makeUnifiedFlameMaterial(
       '    float len = smoothstep(0.0, 0.30, vUv.y) * (0.35 + 0.65 * vUv.y);',
       '    float drift = 0.82 + 0.18 * sin(uTime * 0.27 + vUv.x * 9.0 + vUv.y * 5.0);',
       '    float nearFade = smoothstep(10.0, 42.0, vDist);',
-      '    float a = edge * len * drift * nearFade * 0.075;',
+      '    float a = edge * len * drift * nearFade * 0.11;',
       '    gl_FragColor = vec4(vColor, a);',
       '    return;',
       '  }',
@@ -2154,7 +2154,29 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   });
   fieldMat.color = new THREE.Color(1.04, 1.06, 1.0);
   applyRoughnessSheen(fieldMat, grassMaps.roughnessMap, 0.08, 'quest-grass-sheen');
-  const fieldGeo = new THREE.CircleGeometry(1, 48);
+  // Wind on the pitch: a slow vertex ripple, no extra draw. Chained
+  // after the sheen compile so both programs stay intact.
+  {
+    const uGrassTime = { value: 0 };
+    timeUniforms.push(uGrassTime);
+    const sheenCompile = fieldMat.onBeforeCompile;
+    fieldMat.onBeforeCompile = (shader, renderer) => {
+      sheenCompile?.call(fieldMat, shader, renderer);
+      shader.uniforms['uGrassTime'] = uGrassTime;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uGrassTime;')
+        .replace(
+          '#include <begin_vertex>',
+          [
+            '#include <begin_vertex>',
+            'float wind = sin(uGrassTime * 1.15 + position.x * 7.0 + position.y * 5.0);',
+            'transformed.z += wind * 0.012 * length(position.xy);',
+          ].join('\n'),
+        );
+    };
+    fieldMat.customProgramCacheKey = () => 'quest-grass-sheen-wind';
+  }
+  const fieldGeo = new THREE.CircleGeometry(1, 72);
   setConstantColor(fieldGeo, new THREE.Color(1, 1, 1));
   const field = new THREE.Mesh(fieldGeo, fieldMat);
   field.scale.set(PITCH_LENGTH / 2 + 3, PITCH_WIDTH / 2 + 2, 1);

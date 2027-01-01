@@ -122,6 +122,10 @@ import type { PitchVisual } from './pitch.js';
 import { terrainHeight } from './terrain.js';
 import { EXCITEMENT_DECAY_SEC } from './crowd.js';
 import { buildAtmosphere } from './atmosphere.js';
+import { buildAirMotes } from './air-motes.js';
+import type { AirMotes } from './air-motes.js';
+import { buildBirds } from './birds.js';
+import type { BirdFlock } from './birds.js';
 import type { AtmosphereVisual } from './atmosphere.js';
 import { buildBroom, BROOM_TIP_Z } from './broom.js';
 import { buildSnitch } from './snitch.js';
@@ -221,6 +225,8 @@ export class QuidditchSystem extends createSystem({}) {
   private aiPlayers: ReturnType<typeof buildAiPlayers> | null = null;
   private pitchVisual: PitchVisual | null = null;
   private atmosphere: AtmosphereVisual | null = null;
+  private airMotes: AirMotes | null = null;
+  private birds: BirdFlock | null = null;
   private contactShadows: ContactShadows | null = null;
   private shadowBludgerX = [0, 0];
   private shadowBludgerY = [0, 0];
@@ -387,12 +393,12 @@ export class QuidditchSystem extends createSystem({}) {
     this.rendererRef.outputColorSpace = SRGBColorSpace;
     this.rendererRef.shadowMap.enabled = false;
     // Quest 2 render tuning (must be set before a session starts):
-    // native framebuffer, foveation 0.75 (crisp center, GPU margin).
+    // native framebuffer, foveation 0.45 (sharper periphery than 0.75).
     // World.create already enables 4x MSAA (`antialias: true`) and
     // `multiviewStereo: true`. No post-process, no shadow maps.
     try {
       this.rendererRef.xr.setFramebufferScaleFactor(1.0);
-      this.rendererRef.xr.setFoveation(0.75);
+      this.rendererRef.xr.setFoveation(0.45);
     } catch {
       /* emulator without XR framebuffer control */
     }
@@ -435,6 +441,8 @@ export class QuidditchSystem extends createSystem({}) {
     this.pitchVisual.setSkyMood(this.skyMood);
     this.atmosphere = buildAtmosphere(SUN_DIR);
     this.atmosphere.attach(this.cameraRef);
+    this.airMotes = buildAirMotes(this.sceneRef);
+    this.birds = buildBirds(this.sceneRef);
     this.heightHaze = buildHeightHaze(this.sceneRef);
     this.scoreboard = buildScoreboard();
     this.sceneRef.add(this.scoreboard.mesh);
@@ -1758,6 +1766,8 @@ export class QuidditchSystem extends createSystem({}) {
     this.headReady = true;
     this.pitchVisual?.crowd.setExcitement(this.excitement);
     this.atmosphere?.update(this.simTime, this.speedSmooth);
+    this.airMotes?.update(this.simTime, SUN_DIR.x, SUN_DIR.y, SUN_DIR.z);
+    this.birds?.update(this.simTime);
     this.fxUniforms['uTime']!.value = this.simTime;
     this.fxUniforms['uSpeed']!.value = this.speedSmooth;
     this.audio.setActive(presenting || this.mobileActive);
