@@ -117,7 +117,7 @@ import {
   createRng,
 } from './snitch-ai.js';
 import type { SnitchState } from './snitch-ai.js';
-import { buildPitch, hoopPass, SUN_DIR } from './pitch.js';
+import { buildPitch, hoopPass, hoopPassEnd, SUN_DIR } from './pitch.js';
 import type { PitchVisual } from './pitch.js';
 import { terrainHeight } from './terrain.js';
 import { EXCITEMENT_DECAY_SEC } from './crowd.js';
@@ -141,10 +141,27 @@ import { buildContactShadows } from './contact-shadows.js';
 import type { ContactShadows } from './contact-shadows.js';
 import { createAudio } from './audio.js';
 import { GameState } from './game-component.js';
+import {
+  createRivalSeeker,
+  resetRivalSeeker,
+  stepRivalSeeker,
+  rivalCaughtSnitch,
+  nearerHunter,
+  MODE_HUNT,
+} from './rival-seeker-ai.js';
+import type { RivalState } from './rival-seeker-ai.js';
+import { buildRivalSeeker } from './rival-seeker.js';
+import { buildHeightHaze } from './height-haze.js';
+import type { HeightHaze } from './height-haze.js';
+import { buildScoreboard } from './scoreboard.js';
+import { buildCastleSmoke } from './castle-smoke.js';
+import { nextSkyMood, skyMoodByName, SKY_GOLDEN } from './sky-mood.js';
+import { quafflePosition } from './ai-players-math.js';
 
 const SIDES = ['left', 'right'] as const;
 type Side = (typeof SIDES)[number];
 const BEST_KEY = 'quidditch-best-sec';
+const WINS_KEY = 'quidditch-seeker-wins';
 const RIG_BOUNDS = { minY: FLIGHT_BOUNDS.minY, maxY: FLIGHT_BOUNDS.maxY };
 
 function makeVignetteTexture(): CanvasTexture {
@@ -212,6 +229,24 @@ export class QuidditchSystem extends createSystem({}) {
   private shadowRiderY = [0, 0, 0, 0];
   private shadowRiderZ = [0, 0, 0, 0];
   private shadowRiderPos = { x: 0, y: 0, z: 0 };
+  private rival!: RivalState;
+  private rivalVisual!: ReturnType<typeof buildRivalSeeker>;
+  private rivalRng: () => number = createRng(9090);
+  private playerWins = 0;
+  private rivalWins = 0;
+  private homeScore = 0;
+  private awayScore = 0;
+  private skyMood = SKY_GOLDEN;
+  private skyLocked = false;
+  private heightHaze: HeightHaze | null = null;
+  private scoreboard: ReturnType<typeof buildScoreboard> | null = null;
+  private castleSmoke: ReturnType<typeof buildCastleSmoke> | null = null;
+  private prevQuaffle = { x: 0, y: 0, z: 0 };
+  private quafflePos = { x: 0, y: 0, z: 0 };
+  private goalCool = 0;
+  private lastShot = 0;
+  private fleeHunter = { x: 0, y: 1.6, z: 0 };
+  private hazeAmt = 0;
 
   // ?perf=1 head-locked FPS overlay (off unless requested).
   private perfEnabled = false;
@@ -364,6 +399,11 @@ export class QuidditchSystem extends createSystem({}) {
     const params = new URLSearchParams(window.location.search);
     this.viewMode = params.get('view');
     this.perfEnabled = params.get('perf') === '1';
+    const skyParam = skyMoodByName(params.get('sky'));
+    if (skyParam != null) {
+      this.skyMood = skyParam;
+      this.skyLocked = true;
+    }
     this.cameraRef.rotation.order = 'YXZ';
 
     for (let i = 0; i < 2; i++) {
@@ -379,13 +419,27 @@ export class QuidditchSystem extends createSystem({}) {
         const v = parseFloat(raw);
         if (isFinite(v) && v > 0) this.bestSec = v;
       }
+      const wins = window.localStorage.getItem(WINS_KEY);
+      if (wins) {
+        const parts = wins.split(',');
+        const pw = parseInt(parts[0] ?? '', 10);
+        const rw = parseInt(parts[1] ?? '', 10);
+        if (isFinite(pw) && pw >= 0) this.playerWins = pw;
+        if (isFinite(rw) && rw >= 0) this.rivalWins = rw;
+      }
     } catch {
       /* storage unavailable */
     }
 
     this.pitchVisual = buildPitch(this.sceneRef, this.rendererRef);
+    this.pitchVisual.setSkyMood(this.skyMood);
     this.atmosphere = buildAtmosphere(SUN_DIR);
     this.atmosphere.attach(this.cameraRef);
+    this.heightHaze = buildHeightHaze(this.sceneRef);
+    this.scoreboard = buildScoreboard();
+    this.sceneRef.add(this.scoreboard.mesh);
+    this.castleSmoke = buildCastleSmoke(this.sceneRef);
+    this.scoreboard.update(this.homeScore, this.awayScore, this.playerWins, this.rivalWins);
 
     // Broom + its HUD. Parent to the rig so a local hip placement
     // stays pinned under the player at any translation/yaw; a scene
@@ -429,6 +483,13 @@ export class QuidditchSystem extends createSystem({}) {
     this.aiPlayers = buildAiPlayers();
     this.aiPlayers.group.visible = !this.viewMode;
     this.sceneRef.add(this.aiPlayers.group);
+
+    this.rival = createRivalSeeker({ x: 22, y: 12, z: -8 });
+    resetRivalSeeker(this.rival, this.rivalRng);
+    this.rivalVisual = buildRivalSeeker();
+    this.rivalVisual.group.visible = !this.viewMode;
+    this.sceneRef.add(this.rivalVisual.group);
+    this.rivalVisual.update(this.rival);
 
     this.contactShadows = buildContactShadows(this.sceneRef);
     this.contactShadows.mesh.visible = !this.viewMode;
@@ -750,6 +811,7 @@ export class QuidditchSystem extends createSystem({}) {
       rig: this.rig,
       camera: this.cameraRef,
       snitch: this.snitch,
+      rival: this.rival,
     };
   }
 
@@ -806,6 +868,13 @@ export class QuidditchSystem extends createSystem({}) {
       snitchAlive: this.snitchAlive,
       timeSec: this.snitchAlive ? this.simTime - this.roundStart : this.lastCatchSec,
       bestSec: this.bestSec,
+      playerWins: this.playerWins,
+      rivalWins: this.rivalWins,
+      homeScore: this.homeScore,
+      awayScore: this.awayScore,
+      skyMood: this.skyMood,
+      rivalPos: { x: this.rival.pos.x, y: this.rival.pos.y, z: this.rival.pos.z },
+      rivalMode: this.rival.mode,
       presenting: this.world.session != null,
     };
   }
@@ -1162,20 +1231,28 @@ export class QuidditchSystem extends createSystem({}) {
     }
   }
 
-  private onCatch(): void {
-    const elapsed = this.simTime - this.roundStart;
-    this.lastCatchSec = elapsed;
-    this.catches++;
-    if (this.bestSec == null || elapsed < this.bestSec) {
-      this.bestSec = elapsed;
-      this.saveBest();
+  private saveWins(): void {
+    try {
+      window.localStorage.setItem(WINS_KEY, this.playerWins + ',' + this.rivalWins);
+    } catch {
+      /* ignore */
     }
+  }
+
+  private advanceSky(): void {
+    if (this.skyLocked) return;
+    this.skyMood = nextSkyMood(this.skyMood);
+    this.pitchVisual?.setSkyMood(this.skyMood);
+  }
+
+  private endRound(elapsed: number, stolen: boolean): void {
+    this.lastCatchSec = elapsed;
     this.catchPos.set(this.snitch.pos.x, this.snitch.pos.y, this.snitch.pos.z);
     this.snitchVisual.triggerBurst(this.snitch.pos);
     this.audio.chime();
     this.excitement = 1;
     this.pitchVisual?.crowd.setExcitement(this.excitement);
-    this.caughtPanel.show(elapsed, this.bestSec);
+    this.caughtPanel.show(elapsed, this.bestSec, stolen);
     this.caughtShown = true;
     this.fxUniforms['uCaughtAlpha']!.value = 1;
     this.caughtAnchor.position.copy(this.catchPos);
@@ -1183,6 +1260,27 @@ export class QuidditchSystem extends createSystem({}) {
     this.snitchVisual.group.visible = false;
     this.snitchVisual.trail.visible = false;
     this.respawnIn = 4;
+    this.advanceSky();
+    this.scoreboard?.update(this.homeScore, this.awayScore, this.playerWins, this.rivalWins);
+  }
+
+  private onCatch(): void {
+    const elapsed = this.simTime - this.roundStart;
+    this.catches++;
+    this.playerWins++;
+    this.saveWins();
+    if (this.bestSec == null || elapsed < this.bestSec) {
+      this.bestSec = elapsed;
+      this.saveBest();
+    }
+    this.endRound(elapsed, false);
+  }
+
+  private onRivalCatch(): void {
+    const elapsed = this.simTime - this.roundStart;
+    this.rivalWins++;
+    this.saveWins();
+    this.endRound(elapsed, true);
   }
 
   private updateArrow(): void {
@@ -1665,6 +1763,23 @@ export class QuidditchSystem extends createSystem({}) {
     this.audio.setActive(presenting || this.mobileActive);
     this.audio.setSpeed(this.speedSmooth);
     this.audio.setCrowdExcitement(this.excitement);
+    {
+      const ex = this.plainHead.x / 60;
+      const ez = this.plainHead.z / 22.5;
+      const standNear = Math.max(0, Math.min(1, (Math.hypot(ex, ez) - 0.55) / 0.45));
+      const towerNear = Math.max(0, Math.min(1, 1 - Math.abs(Math.hypot(this.plainHead.x / 88, this.plainHead.z / 43) - 1) * 2.2));
+      const facingCastle = Math.max(0, -this.plainCamFwd.z);
+      this.audio.setPlace({
+        standNear,
+        towerNear,
+        altitude: this.plainHead.y,
+        facingCastle,
+        speed: this.speedSmooth,
+      });
+      this.hazeAmt = this.heightHaze?.update(this.plainHead.y, this.simTime) ?? 0;
+      this.pitchVisual?.setAltitudeFog(this.plainHead.y);
+      this.castleSmoke?.update(this.simTime);
+    }
 
     if (this.viewMode) {
       this.snitch.pos.x = this.viewSnitchPos.x;
@@ -1675,7 +1790,8 @@ export class QuidditchSystem extends createSystem({}) {
       this.snitchVisual.trail.visible = true;
       this.snitchVisual.update(this.snitch.pos, dt, this.simTime, this.plainHead);
     } else if (this.snitchAlive) {
-      stepSnitch(this.snitch, this.plainHead, dt, this.snitchRng);
+      nearerHunter(this.plainHead, this.rival.pos, this.snitch.pos, this.fleeHunter);
+      stepSnitch(this.snitch, this.rival.mode === MODE_HUNT ? this.fleeHunter : this.plainHead, dt, this.snitchRng);
       this.snitchVisual.update(this.snitch.pos, dt, this.simTime, this.plainHead);
       this.audio.setBuzzPosition(this.snitch.pos.x, this.snitch.pos.y, this.snitch.pos.z);
       const sp2 =
@@ -1703,6 +1819,7 @@ export class QuidditchSystem extends createSystem({}) {
         this.fxUniforms['uCaughtAlpha']!.value = 0;
         this.snitchAlive = true;
         this.roundStart = this.simTime;
+        resetRivalSeeker(this.rival, this.rivalRng);
       }
     }
     if (this.caughtShown) {
@@ -1723,6 +1840,21 @@ export class QuidditchSystem extends createSystem({}) {
       this.broom.localToWorld(this.tmpC);
       if (this.tmpB.distanceTo(this.tmpC) < 0.6) caught = true;
       if (caught) this.onCatch();
+    }
+
+    if (!this.viewMode) {
+      stepRivalSeeker(
+        this.rival,
+        this.snitch.pos,
+        this.snitch.vel,
+        this.plainHead,
+        dt,
+        this.snitchAlive,
+      );
+      this.rivalVisual.update(this.rival);
+      if (this.snitchAlive && rivalCaughtSnitch(this.rival, this.snitch.pos)) {
+        this.onRivalCatch();
+      }
     }
 
     // Bludgers: stalk, telegraph (sound cue + visible bank-in), chase,
@@ -1762,7 +1894,35 @@ export class QuidditchSystem extends createSystem({}) {
       if (this.bludgerMesh) this.bludgerMesh.instanceMatrix.needsUpdate = true;
     }
 
-    if (this.aiPlayers && !this.viewMode) this.aiPlayers.update(this.simTime);
+    if (this.aiPlayers && !this.viewMode) {
+      this.aiPlayers.update(this.simTime);
+      quafflePosition(this.simTime, this.quafflePos);
+      if (this.goalCool > 0) this.goalCool -= dt;
+      if (this.headReady && this.goalCool <= 0) {
+        let end = hoopPassEnd(this.prevQuaffle, this.quafflePos);
+        // Chasers stay inside the oval, so a shot is called when the
+        // Quaffle carrier reaches an end and the match clock ticks.
+        const shot = Math.floor(this.simTime / 13);
+        if (end === 0 && shot !== this.lastShot && Math.abs(this.quafflePos.x) > 28) {
+          end = this.quafflePos.x > 0 ? 1 : -1;
+        }
+        if (shot !== this.lastShot) this.lastShot = shot;
+        if (end !== 0) {
+          // A goal at the east hoops is scored by the side attacking that end.
+          if (end > 0) this.awayScore += 10;
+          else this.homeScore += 10;
+          this.goalCool = 2.4;
+          this.excitement = Math.min(1, this.excitement + 0.7);
+          this.pitchVisual?.crowd.setPlayFocus(end);
+          this.scoreboard?.update(this.homeScore, this.awayScore, this.playerWins, this.rivalWins);
+        }
+      }
+      this.prevQuaffle.x = this.quafflePos.x;
+      this.prevQuaffle.y = this.quafflePos.y;
+      this.prevQuaffle.z = this.quafflePos.z;
+      const focus = this.quafflePos.x / 52;
+      this.pitchVisual?.crowd.setPlayFocus(focus < -1 ? -1 : focus > 1 ? 1 : focus);
+    }
 
     if (this.contactShadows && !this.viewMode) {
       for (let bi = 0; bi < this.bludgers.length; bi++) {
@@ -1791,6 +1951,9 @@ export class QuidditchSystem extends createSystem({}) {
         riderX: this.shadowRiderX,
         riderY: this.shadowRiderY,
         riderZ: this.shadowRiderZ,
+        rivalX: this.rival.pos.x,
+        rivalY: this.rival.pos.y,
+        rivalZ: this.rival.pos.z,
       });
     }
 
@@ -1805,7 +1968,7 @@ export class QuidditchSystem extends createSystem({}) {
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.1;
       const t = this.snitchAlive ? this.simTime - this.roundStart : this.lastCatchSec;
-      this.broomHud.update(t, this.bestSec, this.speedSmooth);
+      this.broomHud.update(t, this.bestSec, this.speedSmooth, this.playerWins, this.rivalWins);
     }
 
     if (this.perfEnabled && this.perfCtx && this.perfTexture) {
@@ -1869,6 +2032,16 @@ export class QuidditchSystem extends createSystem({}) {
         this.stateEntity.setValue(GameState, 'bludgerY', bb.pos.y);
         this.stateEntity.setValue(GameState, 'bludgerZ', bb.pos.z);
       }
+      this.stateEntity.setValue(GameState, 'rivalX', this.rival.pos.x);
+      this.stateEntity.setValue(GameState, 'rivalY', this.rival.pos.y);
+      this.stateEntity.setValue(GameState, 'rivalZ', this.rival.pos.z);
+      this.stateEntity.setValue(GameState, 'rivalMode', this.rival.mode);
+      this.stateEntity.setValue(GameState, 'playerWins', this.playerWins);
+      this.stateEntity.setValue(GameState, 'rivalWins', this.rivalWins);
+      this.stateEntity.setValue(GameState, 'homeScore', this.homeScore);
+      this.stateEntity.setValue(GameState, 'awayScore', this.awayScore);
+      this.stateEntity.setValue(GameState, 'skyMood', this.skyMood);
+      this.stateEntity.setValue(GameState, 'altitudeHaze', this.hazeAmt);
     }
   }
 }

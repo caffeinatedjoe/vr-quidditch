@@ -28,4 +28,16 @@ export const GameState = createComponent('GameState', {
   bludgerX: { type: Types.Float32, default: 0 },
   bludgerY: { type: Types.Float32, default: 0 },
   bludgerZ: { type: Types.Float32, default: 0 },
+  // Rival Seeker race: 0 idle/search, 1 hunt, 2 stolen catch.
+  rivalX: { type: Types.Float32, default: 0 },
+  rivalY: { type: Types.Float32, default: 0 },
+  rivalZ: { type: Types.Float32, default: 0 },
+  rivalMode: { type: Types.Int32, default: 0 },
+  playerWins: { type: Types.Int32, default: 0 },
+  rivalWins: { type: Types.Int32, default: 0 },
+  homeScore: { type: Types.Int32, default: 0 },
+  awayScore: { type: Types.Int32, default: 0 },
+  // 0 golden hour, 1 dusk, 2 overcast Highlands.
+  skyMood: { type: Types.Int32, default: 0 },
+  altitudeHaze: { type: Types.Float32, default: 0 },
 });

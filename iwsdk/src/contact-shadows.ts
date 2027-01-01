@@ -25,6 +25,9 @@ export type ContactShadows = {
     riderX: number[];
     riderY: number[];
     riderZ: number[];
+    rivalX?: number;
+    rivalY?: number;
+    rivalZ?: number;
   }) => void;
 };
 
@@ -104,6 +107,7 @@ export function buildContactShadows(scene: Scene): ContactShadows {
       for (let i = 0; i < 4; i++) {
         place(4 + i, args.riderX[i] ?? 0, args.riderY[i] ?? 99, args.riderZ[i] ?? 0, 1.05, 0.02);
       }
+      place(14, args.rivalX ?? 0, args.rivalY ?? 99, args.rivalZ ?? 0, 1.05, 0.02);
       mesh.instanceMatrix.needsUpdate = true;
     },
   };
