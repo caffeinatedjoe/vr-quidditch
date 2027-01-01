@@ -208,7 +208,11 @@ function buildCloudLayer(scene: Scene): void {
       '}',
     ].join('\n'),
   });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(400, 20, 12), mat);
+  // Transparent clouds draw after the terrain. A shell inside the far
+  // ground sits in front of those slopes, so the cloud veil paints a
+  // bright band where the meadow meets the painted hills. Keep the
+  // shell behind the terrain skirt and the backdrop rings.
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1680, 20, 12), mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = -9;
   mesh.name = 'DriftClouds';
@@ -2091,9 +2095,10 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   initTextureLoader(renderer);
   // Golden-lavender valley mist (Pass 3): distant hills layer into
   // soft aerial perspective instead of flat blue-grey/beige wash.
-  // Near/far keep the castle (~180 m) and ridge ring readable; the
-  // horizon skirt at ~720 m is still fully fogged before showing.
-  scene.fog = new THREE.Fog(0xc2b6a6, 320, 900);
+  // Near/far keep the castle (~180 m) readable. Fog reaches past the
+  // extended terrain so the far hills and the painted peaks share one
+  // haze instead of meeting at a hard line.
+  scene.fog = new THREE.Fog(0x8d9d7c, 400, 1280);
   scene.background = new THREE.Color(0x3a4860);
 
   // Boosted cool-sky / mossy-ground hemisphere bounce (Pass 3):

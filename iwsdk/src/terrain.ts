@@ -16,7 +16,7 @@ import { pbrMaps } from './textures.js';
 
 export const LOCH_CENTER = new THREE.Vector2(205, -262);
 export const LOCH_WATER_Y = 0.9;
-export const TERRAIN_RADIUS = 720;
+export const TERRAIN_RADIUS = 1120;
 
 function hash01(i: number): number {
   const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
@@ -152,7 +152,7 @@ export function terrainHeight(x: number, z: number): number {
     + 8 * Math.sin(a * 17.0 + 2.2);
   // Base lift keeps the ring above eye level in every azimuth, so the
   // terrain silhouette always occludes the HDRI photo ground beyond it.
-  h += smoothstep(360, 680, r) * (16 + ridge + (fbm(x * 0.006, z * 0.006) - 0.5) * 16);
+  h += smoothstep(360, 680, r) * (32 + ridge + (fbm(x * 0.006, z * 0.006) - 0.5) * 16);
   // Castle crag: broad organic bump the faceted rock pedestal grows
   // out of — the terrain itself rises to meet the crag mid-slope.
   const cd = Math.hypot(x - CASTLE_ANCHOR.x, z - CASTLE_ANCHOR.z);
@@ -162,9 +162,8 @@ export function terrainHeight(x: number, z: number): number {
   const ld = Math.hypot((x - LOCH_CENTER.x) / 1.25, z - LOCH_CENTER.y);
   const lochK = smoothstep(88, 38, ld);
   h = h * (1 - lochK) + (-3.2) * lochK;
-  // Horizon skirt: fall away beyond the ridge so the plane edge is
-  // never visible (fog + HDRI horizon take over).
-  h -= smoothstep(660, 920, r) * 55;
+  // Keep the far ground up through the mesh edge. Dropping the skirt
+  // opens saddles that a high camera sees as a separate painted floor.
   return h;
 }
 
@@ -231,39 +230,46 @@ export function viaductPiers(): { x: number; z: number }[] {
 
 // Non-uniform radial tessellation: rings stay close through the
 // forest-hill band (≈8–12 m) so the risen ground itself carries the
-// hill silhouette, then open toward the fogged horizon. 128 angular
-// segments keep mid-field arcs near 7 m without blowing the triangle
-// budget the denser forest dressing has to share.
+// hill silhouette, then open toward the fogged horizon. The skirt
+// continues to 1120 m so the ridge meets the painted hills. Far rings
+// stay sparse: each extra ring is 512 stereo triangles, and the Quest
+// gate is 250k. 128 angular segments keep mid-field arcs near 7 m.
 const TERRAIN_ANGULAR = 128;
 const TERRAIN_RADII = [
   30, 55, 78, 85, 91, 98, 106, 115, 125, 136, 148, 161, 175, 190, 206,
   223, 241, 260, 281, 303, 327, 353, 381, 412, 446, 484, 526, 572, 622,
-  676, 741,
+  676, 760, 880, 1000, 1120,
 ];
 
-function buildTerrainGeometry(): THREE.BufferGeometry {
+function buildTerrainGeometry(radiusMin = 0, radiusMax = TERRAIN_RADIUS): THREE.BufferGeometry {
   const ang = TERRAIN_ANGULAR;
-  const rings = TERRAIN_RADII.length;
-  const vertCount = 1 + rings * ang;
+  const radii = TERRAIN_RADII.filter((rad) => rad >= radiusMin && rad <= radiusMax);
+  const rings = radii.length;
+  const useCentre = radiusMin <= 0;
+  const base = useCentre ? 1 : 0;
+  const vertCount = base + rings * ang;
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const toUv = (x: number, z: number): [number, number] => [
-    (x + 780) / 1560, (z + 780) / 1560,
+    (x + WORLD_SPAN / 2) / WORLD_SPAN, (z + WORLD_SPAN / 2) / WORLD_SPAN,
   ];
-  // Centre vertex (flat stadium apron).
-  positions[0] = 0;
-  positions[1] = terrainHeight(0, 0);
-  positions[2] = 0;
-  const [cu, cv] = toUv(0, 0);
-  uvs[0] = cu;
-  uvs[1] = cv;
+  // Centre vertex (flat stadium apron). Outer fade rings skip the
+  // centre fan and start from their own inner radius.
+  if (useCentre) {
+    positions[0] = 0;
+    positions[1] = terrainHeight(0, 0);
+    positions[2] = 0;
+    const [cu, cv] = toUv(0, 0);
+    uvs[0] = cu;
+    uvs[1] = cv;
+  }
   for (let ri = 0; ri < rings; ri++) {
-    const rad = TERRAIN_RADII[ri]!;
+    const rad = radii[ri]!;
     for (let j = 0; j < ang; j++) {
       const a = (j / ang) * Math.PI * 2;
       const x = Math.cos(a) * rad;
       const z = Math.sin(a) * rad;
-      const vi = 1 + ri * ang + j;
+      const vi = base + ri * ang + j;
       positions[vi * 3] = x;
       positions[vi * 3 + 1] = terrainHeight(x, z);
       positions[vi * 3 + 2] = z;
@@ -274,15 +280,17 @@ function buildTerrainGeometry(): THREE.BufferGeometry {
   }
   const indices: number[] = [];
   // Centre fan.
-  for (let j = 0; j < ang; j++) {
-    const a = 1 + j;
-    const b = 1 + ((j + 1) % ang);
-    indices.push(0, b, a);
+  if (useCentre) {
+    for (let j = 0; j < ang; j++) {
+      const a = 1 + j;
+      const b = 1 + ((j + 1) % ang);
+      indices.push(0, b, a);
+    }
   }
   // Ring quads (wound so normals face up/outward).
   for (let ri = 0; ri < rings - 1; ri++) {
-    const inner = 1 + ri * ang;
-    const outer = 1 + (ri + 1) * ang;
+    const inner = base + ri * ang;
+    const outer = base + (ri + 1) * ang;
     for (let j = 0; j < ang; j++) {
       const jn = (j + 1) % ang;
       const a = inner + j;
@@ -300,17 +308,16 @@ function buildTerrainGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-const WORLD_SPAN = 1560; // matches buildTerrainGeometry UV mapping
+const WORLD_SPAN = 2400; // matches buildTerrainGeometry UV mapping
 
-// Baked 1024x1024 macro Highlands map (Pass 4 Layer 2): biome albedo
-// + analytical directional hillshade + contact AO + the winding
-// gravel approach road, all computed from terrainHeight at startup.
-// A coarse 256x256 world grid (heights, gradient, hillshade, biome
-// noise fields, AO) is bilinearly sampled per pixel; the road is
-// stamped per-pixel from the exact curve for a crisp ~3px ribbon.
+// Baked macro Highlands map: biome albedo + analytical directional
+// hillshade + contact AO + the winding gravel approach road, all
+// computed from terrainHeight at startup. A coarse world grid is
+// bilinearly sampled per pixel; the road is stamped per-pixel from
+// the exact curve. Span covers the extended horizon mesh.
 function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
-  const RES = 1280;
-  const GN = 320;
+  const RES = 1536;
+  const GN = 384;
   const cell = WORLD_SPAN / GN;
   const gh = new Float32Array(GN * GN);
   const ggrad = new Float32Array(GN * GN);
@@ -506,7 +513,8 @@ function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
       if (rimK > 0) mix3(PAL.warm, rimK);
       // Analytical hillshade x baked contact AO. Enough baked form
       // that a hillside reads as ground rolling up, while runtime
-      // Lambert lighting still carries the sun.
+      // Lambert lighting still carries the sun. Keep that form through
+      // the far ridge so a nearer crest does not cut a flat shelf.
       const shade = (0.74 + 0.34 * ndl) * ao;
       const o = (py * RES + px) * 4;
       data[o] = Math.min(255, rgb[0] * shade);
@@ -592,8 +600,8 @@ function mergeRocksIntoTerrain(geo: THREE.BufferGeometry): THREE.BufferGeometry 
       const vi = off + i;
       const wx = part.pos[i * 3]!;
       const wz = part.pos[i * 3 + 2]!;
-      uv[vi * 2] = (wx + 780) / WORLD_SPAN;
-      uv[vi * 2 + 1] = (wz + 780) / WORLD_SPAN;
+      uv[vi * 2] = (wx + WORLD_SPAN / 2) / WORLD_SPAN;
+      uv[vi * 2 + 1] = (wz + WORLD_SPAN / 2) / WORLD_SPAN;
       col[vi * 3] = part.shade * 0.92;
       col[vi * 3 + 1] = part.shade * 0.97;
       col[vi * 3 + 2] = part.shade * 1.06;
@@ -663,7 +671,10 @@ function buildMist(scene: Scene): Mesh {
   return mesh;
 }
 
-export function buildTerrain(scene: Scene, sunDir: THREE.Vector3): TerrainVisual {
+export function buildTerrain(scene: Scene, sunDir: THREE.Vector3, backdrop: THREE.Texture | null = null): TerrainVisual {
+  // Full ground stays the solid surface through the skyline. The far
+  // rings are close enough that the ridge keeps its slope, and the
+  // shader settles that slope onto the painted hill-foot green.
   const geo = buildTerrainGeometry();
   const macroTex = buildTerrainMacroTexture(sunDir);
   const merged = mergeRocksIntoTerrain(geo);
@@ -683,12 +694,26 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3): TerrainVisual
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms['uRoughMap'] = { value: grassRough ?? macroTex };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vDetailUv;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvDetailUv = uv;');
+      .replace('#include <common>', '#include <common>\nvarying vec2 vDetailUv;\nvarying float vGroundR;\nvarying vec3 vWorldPos;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvDetailUv = uv;\nvGroundR = length(position.xz);')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.uniforms['uCyclo'] = { value: backdrop };
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec2 vDetailUv;\nuniform sampler2D uRoughMap;',
+        '#include <common>\nvarying vec2 vDetailUv;\nvarying float vGroundR;\nvarying vec3 vWorldPos;\nuniform sampler2D uRoughMap;\nuniform sampler2D uCyclo;',
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        [
+          '#include <normal_fragment_maps>',
+          '#ifdef USE_FOG',
+          '{',
+          '  float faceN = smoothstep(150.0, 400.0, vGroundR);',
+          '  normal = normalize(mix(normal, nonPerturbedNormal, faceN));',
+          '}',
+          '#endif',
+        ].join('\n'),
       )
       .replace(
         '#include <map_fragment>',
@@ -700,16 +725,110 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3): TerrainVisual
           '  float grit = texture2D(uRoughMap, gUv * 2.35 + vec2(0.17, 0.41)).g;',
           '  float turf = blade * 0.62 + grit * 0.38;',
           '  if (blade + grit < 0.02) turf = 0.55;',
-          '  diffuseColor.rgb *= mix(vec3(0.78, 0.84, 0.70), vec3(1.16, 1.12, 0.92), turf);',
+          '  #ifdef USE_FOG',
+          // Aerial perspective across the far hills. Detail fades by
+          // ground radius, so a high camera and the stands lose the
+          // mottled slope before it meets the painted bases.
+          '  float hazeIn = smoothstep(150.0, 400.0, vGroundR);',
+          '  #else',
+          '  float hazeIn = 0.0;',
+          '  #endif',
+          '  vec3 turfTint = mix(vec3(0.78, 0.84, 0.70), vec3(1.16, 1.12, 0.92), turf);',
+          '  diffuseColor.rgb *= mix(turfTint, vec3(1.0), hazeIn);',
           '}',
         ].join('\n'),
       )
       .replace(
         '#include <dithering_fragment>',
-        '{ float rough = texture2D(uRoughMap, vDetailUv * 128.0).g; float gloss = 1.0 - rough; gl_FragColor.rgb += vec3(0.90, 0.94, 0.74) * gloss * gloss * 0.03; }\n#include <dithering_fragment>',
+        [
+          '{',
+          '  float rough = texture2D(uRoughMap, vDetailUv * 128.0).g;',
+          '  float gloss = 1.0 - rough;',
+          '  #ifdef USE_FOG',
+          // Keep the far hills shaded. Only the grazing skyline eases
+          // toward the painted hillside, so the crest does not cut a
+          // line across the backdrop.
+          '  float horizonHaze = smoothstep(280.0, 760.0, vGroundR);',
+          '  float glossFade = 1.0 - horizonHaze;',
+          '  gl_FragColor.rgb += vec3(0.90, 0.94, 0.74) * gloss * gloss * 0.03 * glossFade;',
+          // The skyline is a ridge silhouette, not the mesh edge. Carry
+          // that ridge onto the painted hill behind it so the contact
+          // does not read as a separate ground line.
+          '  vec3 ray = normalize(vWorldPos - cameraPosition);',
+          // Only the skyline contact dissolves. Painting every far slope
+          // toward the hill foot turns a downward flight view into a flat shelf.
+          '  float settle = 0.0;',
+          '  if (vGroundR > 160.0) {',
+          '    vec3 painted = vec3(0.0);',
+          '    float paintedA = 0.0;',
+          '    float hitDepth = 0.0;',
+          '    float localV = 0.0;',
+          '    float hitY = 0.0;',
+          '    vec2 hitXZ = vec2(0.0, 1.0);',
+          '    for (int ring = 0; ring < 2; ring++) {',
+          '      float radius = ring == 0 ? 1134.0 : 1216.0;',
+          '      float a = ray.x * ray.x + ray.z * ray.z;',
+          '      float b = 2.0 * (cameraPosition.x * ray.x + cameraPosition.z * ray.z);',
+          '      float c = cameraPosition.x * cameraPosition.x + cameraPosition.z * cameraPosition.z - radius * radius;',
+          '      float disc = b * b - 4.0 * a * c;',
+          '      if (disc < 0.0 || a < 1e-5) continue;',
+          '      float tHit = (-b + sqrt(disc)) / (2.0 * a);',
+          '      vec3 hit = cameraPosition + ray * tHit;',
+          '      float bottom = ring == 0 ? -73.0 : -82.0;',
+          '      float tall = ring == 0 ? 230.0 : 320.0;',
+          '      float top = bottom + tall;',
+          '      if (hit.y < bottom || hit.y > top) continue;',
+          '      float vBand = (hit.y - bottom) / tall;',
+          '      float u = atan(hit.x, hit.z) / 6.2831853;',
+          '      if (u < 0.0) u += 1.0;',
+          '      float atlasV = ring == 0 ? vBand * 0.5 : 0.5 + vBand * 0.5;',
+          '      vec4 sampleC = texture2D(uCyclo, vec2(u, atlasV));',
+          '      if (sampleC.a < 0.5) continue;',
+          '      painted = sampleC.rgb;',
+          '      paintedA = 1.0;',
+          '      localV = vBand;',
+          '      hitDepth = -(viewMatrix * vec4(hit, 1.0)).z;',
+          '      hitY = hit.y;',
+          '      hitXZ = hit.xz;',
+          '      break;',
+          '    }',
+          '    if (paintedA > 0.5) {',
+          // The ridge is where the view ray meets the backdrop near the
+          // ground height. Further down the slope the ray hits the ring
+          // lower, so the hillside keeps its own shading.
+          '      float rise = hitY - vWorldPos.y;',
+          '      float sky = smoothstep(-14.0, -2.0, rise);',
+          // A nearer ridge can stand in front of the far skirt. Its view
+          // ray meets the backdrop lower than the crest, so the sky test
+          // alone leaves that crest as a line. The radius jump marks it.
+          '      float crest = smoothstep(3.0, 11.0, fwidth(vGroundR)) * smoothstep(600.0, 720.0, vGroundR);',
+          '      settle = max(sky, crest) * smoothstep(170.0, 250.0, vGroundR);',
+          '    }',
+          '    if (settle > 0.001) {',
+          '      float foot = 1.0 - smoothstep(0.16, 0.58, localV);',
+          '      vec2 radial = normalize(hitXZ);',
+          '      vec2 mUv = (radial * 860.0 + 1200.0) / 2400.0;',
+          '      vec3 ground = texture2D(map, mUv).rgb;',
+          '      painted = mix(painted, ground, foot * 0.82);',
+          '      #if defined( TONE_MAPPING )',
+          '      painted = toneMapping(painted);',
+          '      #endif',
+          '      painted = linearToOutputTexel(vec4(painted, 1.0)).rgb;',
+          '      float fogFactor = smoothstep(fogNear, fogFar, hitDepth);',
+          '      float fogFoot = 1.0 - smoothstep(0.22, 0.70, localV);',
+          '      painted = mix(painted, fogColor, fogFactor * mix(0.42, 0.72, fogFoot));',
+          '      gl_FragColor.rgb = mix(gl_FragColor.rgb, painted, settle);',
+          '    }',
+          '  }',
+          '  #else',
+          '  gl_FragColor.rgb += vec3(0.90, 0.94, 0.74) * gloss * gloss * 0.03;',
+          '  #endif',
+          '}',
+          '#include <dithering_fragment>',
+        ].join('\n'),
       );
   };
-  terrainMat.customProgramCacheKey = () => 'quest-terrain-detail-v4';
+  terrainMat.customProgramCacheKey = () => 'quest-terrain-detail-v85';
   // Keep the meadow olive under the golden-hour sun instead of bleaching lime.
   terrainMat.color = new THREE.Color(1.02, 1.04, 0.96);
   const mesh = new THREE.Mesh(merged, terrainMat);

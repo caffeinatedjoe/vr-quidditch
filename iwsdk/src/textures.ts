@@ -252,12 +252,14 @@ export function houseAtlasTexture(): Texture {
 
 // Pass 4 Layer 1: seamless 2048x512 panoramic atlas shared by BOTH
 // merged cyclorama rings (one mono draw). Top half (canvas y 0-255,
-// v 0.5-1) = far craggy Highlands peaks in atmospheric blue-gold
-// haze; bottom half (canvas y 256-511, v 0-0.5) = jagged mid-distance
-// pine-treeline ridge. Bottom edges feather to transparent (mist
-// fade; the material uses transparent + depthWrite false, ZERO
-// alphaTest). Every ridge function uses integer cycle counts over
-// the width, so the panorama wraps seamlessly at the UV seam.
+// v 0.5-1) = far craggy Highlands peaks. Bottom half (canvas y 256-511,
+// v 0-0.5) = nearer rolling hills. The rings sit just behind the
+// terrain skirt. Their meadow bases stay opaque through the horizon
+// so the 3D ridge meets painted ground of the same color; a fade
+// across that band leaves a gap and the hills float. Only the sunk
+// cylinder bottoms, well below the ridge, fade out. Every ridge
+// function uses integer cycle counts over the width, so the panorama
+// wraps seamlessly at the UV seam.
 let cycloCache: Texture | null = null;
 
 export function cycloramaTexture(): Texture {
@@ -280,141 +282,139 @@ export function cycloramaTexture(): Texture {
       - a[1] * Math.pow(0.5 + 0.5 * Math.sin(TAU * 7 * x / W + ph * 2.7), 2.0)
       - a[2] * Math.sin(TAU * 13 * x / W + ph * 1.3)
       - a[3] * Math.sin(TAU * 29 * x / W + ph * 0.6);
-  const ridgePath = (fn: (x: number) => number, bottom: number) => {
-    ctx.beginPath();
-    ctx.moveTo(0, fn(0));
-    for (let x = 8; x <= W; x += 8) ctx.lineTo(x, fn(x));
-    ctx.lineTo(W, bottom);
-    ctx.lineTo(0, bottom);
-    ctx.closePath();
+  // Shade each hill down its own slope. A vertical gradient that ends
+  // at one canvas row paints a flat shelf, and that shelf is the line
+  // between the 3D ridge and the backdrop. Feet still settle on the
+  // ridge green so the join matches the ground.
+  const parseHex = (hex: string): [number, number, number] => {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   };
-  const vGrad = (y0: number, y1: number, stops: [number, string][]) => {
-    const g = ctx.createLinearGradient(0, y0, 0, y1);
-    for (const [t, c] of stops) g.addColorStop(t, c);
-    return g;
+  const ease = (a: number, b: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
   };
-
-  // ---- Far peaks, back ridge (paler, more haze) ----
-  const farBack = ridgeFn(252, [86, 54, 20, 8], 1.2);
-  ridgePath(farBack, 256);
-  ctx.fillStyle = vGrad(80, 256, [[0, '#b3a28f'], [0.45, '#96909e'], [0.8, '#b8ab9c'], [1, '#c2b4a2']]);
-  ctx.fill();
-  // ---- Far peaks, front ridge (darker, crisper) ----
-  const farFront = ridgeFn(256, [64, 40, 16, 7], 4.1);
-  ridgePath(farFront, 256);
-  ctx.fillStyle = vGrad(120, 256, [[0, '#8d8178'], [0.4, '#74778a'], [0.75, '#9d9488'], [1, '#b3a693']]);
-  ctx.fill();
-  // Softened silhouette: blurred stroke along the front ridge.
-  ctx.beginPath();
-  ctx.moveTo(0, farFront(0));
-  for (let x = 8; x <= W; x += 8) ctx.lineTo(x, farFront(x));
-  ctx.strokeStyle = 'rgba(141,129,120,0.55)';
-  ctx.lineWidth = 4;
-  ctx.shadowColor = 'rgba(141,129,120,0.8)';
-  ctx.shadowBlur = 6;
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-  // Lit caps on local maxima + warm sun-kissed patches.
+  const hillImg = ctx.createImageData(W, H);
+  const hill = hillImg.data;
+  const paintSlope = (
+    ridge: (x: number) => number,
+    bottom: number,
+    crest: string,
+    foot: string,
+    shadePx: number,
+  ) => {
+    const c0 = parseHex(crest);
+    const c1 = parseHex(foot);
+    for (let x = 0; x < W; x++) {
+      const top = ridge(x);
+      const y0 = Math.max(0, Math.ceil(top));
+      for (let y = y0; y < bottom; y++) {
+        const k = ease(0, shadePx, y - top);
+        const o = (y * W + x) * 4;
+        hill[o] = Math.round(c0[0] + (c1[0] - c0[0]) * k);
+        hill[o + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * k);
+        hill[o + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * k);
+        hill[o + 3] = 255;
+      }
+    }
+  };
+  // Bases run to the bottom of the band so a saddle in the 3D ridge
+  // still meets painted meadow instead of sky.
+  const farBack = ridgeFn(118, [48, 30, 12, 5], 1.2);
+  const farFront = ridgeFn(136, [42, 26, 10, 4], 4.1);
+  // Feet match the fogged ridge, not a brighter poster green. The
+  // shade runs down the visible face so the painted slope keeps
+  // falling into the 3D skyline instead of ending on a flat shelf.
+  paintSlope(farBack, 256, '#4c6648', '#3e5640', 110);
+  paintSlope(farFront, 256, '#4a6446', '#3e5640', 104);
+  const midBack = ridgeFn(318, [28, 14, 8, 3], 0.7);
+  const midMain = ridgeFn(336, [32, 18, 9, 4], 2.9);
+  paintSlope(midBack, 512, '#496346', '#3e5640', 96);
+  paintSlope(midMain, 512, '#476244', '#3e5640', 90);
+  ctx.putImageData(hillImg, 0, 0);
+  // Lit caps stay on the high crests, above the terrain contact.
   for (let x = 0; x < W; x += 6) {
     const y = farFront(x);
-    if (y > 175) continue;
+    if (y > 150) continue;
     let isMax = true;
     for (let dx = -24; dx <= 24; dx += 8) {
       if (farFront((x + dx + W) % W) < y - 1) { isMax = false; break; }
     }
     if (!isMax) continue;
     const g = ctx.createRadialGradient(x, y + 5, 0, x, y + 5, 26);
-    g.addColorStop(0, 'rgba(238,228,204,0.7)');
-    g.addColorStop(1, 'rgba(238,228,204,0)');
+    g.addColorStop(0, 'rgba(214,214,176,0.28)');
+    g.addColorStop(1, 'rgba(214,214,176,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.ellipse(x, y + 5, 26, 10, 0, 0, TAU);
     ctx.fill();
   }
-  // Strata shading clipped inside the front silhouette.
-  ctx.save();
-  ridgePath(farFront, 256);
-  ctx.clip();
-  for (let i = 0; i < 7; i++) {
-    const y = 150 + i * 16 + hash(i * 3.1) * 8;
-    ctx.fillStyle = `rgba(52,54,72,${0.05 + hash(i * 7.7) * 0.06})`;
-    ctx.fillRect(0, y, W, 5 + hash(i * 5.3) * 7);
+  // Meadow grain follows the slope and fades before the feet, so it
+  // does not redraw a seam against the ridge.
+  ctx.globalCompositeOperation = 'source-atop';
+  for (let i = 0; i < 1400; i++) {
+    const x = hash(i * 3.7) * W;
+    const y = 48 + hash(i * 5.1) * 440;
+    const ridgeY = y < 256 ? farFront(x) : midMain(x);
+    if (y < ridgeY || y > ridgeY + 36) continue;
+    const a = 0.03 + hash(i * 2.2) * 0.045;
+    ctx.fillStyle = hash(i * 8.4) > 0.5
+      ? `rgba(92,118,72,${a})`
+      : `rgba(58,86,48,${a})`;
+    ctx.fillRect(x, y, 2 + hash(i * 1.9) * 5, 1 + hash(i * 6.6) * 3);
   }
-  for (let i = 0; i < 40; i++) {
-    const x = hash(i * 11.3) * W;
-    const y = farFront(x) + 6 + hash(i * 4.9) * 60;
-    ctx.fillStyle = `rgba(40,42,58,${0.05 + hash(i * 6.1) * 0.07})`;
-    ctx.fillRect(x, y, 3 + hash(i * 8.3) * 5, 18 + hash(i * 2.2) * 30);
-  }
-  // Haze pooling at the far base.
-  ctx.fillStyle = vGrad(196, 256, [[0, 'rgba(210,196,172,0)'], [1, 'rgba(210,196,172,0.4)']]);
-  ctx.fillRect(0, 196, W, 60);
-  ctx.restore();
-  // Feather the far band's bottom into mist (mid ring overlaps it).
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.fillStyle = vGrad(230, 256, [[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.85)']]);
-  ctx.fillRect(0, 230, W, 26);
   ctx.globalCompositeOperation = 'source-over';
-
-  // ---- Mist band behind the treeline ----
-  ctx.fillStyle = vGrad(262, 340, [[0, 'rgba(224,206,180,0)'], [0.5, 'rgba(224,206,180,0.20)'], [1, 'rgba(224,206,180,0)']]);
-  ctx.fillRect(0, 262, W, 78);
-
-  // ---- Mid treeline, hazy inner ridge ----
-  const midBack = ridgeFn(492, [30, 18, 10, 4], 0.7);
-  ridgePath(midBack, 511);
-  ctx.fillStyle = vGrad(420, 511, [[0, '#495f4f'], [1, '#374a3e']]);
-  ctx.fill();
-  // ---- Mid treeline, main ridge ----
-  const midMain = ridgeFn(498, [34, 20, 11, 5], 2.9);
-  ridgePath(midMain, 511);
-  ctx.fillStyle = vGrad(424, 511, [[0, '#334c3b'], [0.55, '#263d2f'], [1, '#1e3227']]);
-  ctx.fill();
-  // Conifer spikes along the ridge (drawn wrapped for the seam).
-  ctx.fillStyle = 'rgba(18,36,25,0.95)';
-  for (let x = 0; x < W; x += 6) {
-    const y = midMain(x);
-    const hgt = 10 + hash(x * 0.37) * 13;
-    const lean = (hash(x * 0.91) - 0.5) * 4;
-    for (const ox of [-W, 0, W]) {
-      ctx.beginPath();
-      ctx.moveTo(x + ox - 4.5, y + 3);
-      ctx.lineTo(x + ox + 4.5, y + 3);
-      ctx.lineTo(x + ox + lean, y - hgt);
-      ctx.closePath();
-      ctx.fill();
+  // The canvas stores premultiplied pixels, so a fully transparent
+  // texel reads back as black. Linear filtering then pulls that black
+  // into the ridge edge and draws a dark line across the hills.
+  // Carry the hill color into the empty sky at alpha 64. The ring
+  // material discards anything under halfway, so that sky stays clear
+  // and the filtered edge stays the hill green.
+  const bleed = (y0: number, y1: number) => {
+    const src = ctx.getImageData(0, y0, W, y1 - y0);
+    const px = src.data;
+    const h = y1 - y0;
+    for (let pass = 0; pass < 6; pass++) {
+      const prev = new Uint8ClampedArray(px);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < W; x++) {
+          const o = (y * W + x) * 4;
+          if (prev[o + 3] >= 250) continue;
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const yy = y + dy;
+            if (yy < 0 || yy >= h) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const xx = (x + dx + W) % W;
+              const q = (yy * W + xx) * 4;
+              if (prev[q + 3] < 250) continue;
+              r += prev[q];
+              g += prev[q + 1];
+              b += prev[q + 2];
+              n++;
+            }
+          }
+          if (!n) continue;
+          px[o] = Math.round(r / n);
+          px[o + 1] = Math.round(g / n);
+          px[o + 2] = Math.round(b / n);
+          px[o + 3] = 64;
+        }
+      }
     }
-  }
-  // Sunlit rim along the treeline crest.
-  ctx.beginPath();
-  ctx.moveTo(0, midMain(0));
-  for (let x = 8; x <= W; x += 8) ctx.lineTo(x, midMain(x));
-  ctx.strokeStyle = 'rgba(140,158,114,0.65)';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-  // Front mist wisps drifting over the lower treeline.
-  for (let i = 0; i < 6; i++) {
-    const x = hash(i * 13.7 + 2) * W;
-    const y = 440 + hash(i * 7.9) * 46;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, 150 + hash(i * 3.3) * 120);
-    g.addColorStop(0, 'rgba(232,218,196,0.16)');
-    g.addColorStop(1, 'rgba(232,218,196,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(x, y, 150 + hash(i * 3.3) * 120, 26, 0, 0, TAU);
-    ctx.fill();
-  }
-  // Feather the bottom edge fully into mist (ZERO alphaTest).
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.fillStyle = vGrad(456, 511, [[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,1)']]);
-  ctx.fillRect(0, 456, W, 55);
-  ctx.globalCompositeOperation = 'source-over';
+    ctx.putImageData(src, 0, y0);
+  };
+  bleed(0, 256);
+  bleed(256, 512);
 
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
   t.anisotropy = 4;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
+  // Mipmaps blur the hill skyline into a flat shelf at this distance.
+  t.generateMipmaps = false;
+  t.minFilter = THREE.LinearFilter;
   t.magFilter = THREE.LinearFilter;
   cycloCache = t;
   return t;
