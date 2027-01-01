@@ -2093,16 +2093,16 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   // soft aerial perspective instead of flat blue-grey/beige wash.
   // Near/far keep the castle (~180 m) and ridge ring readable; the
   // horizon skirt at ~720 m is still fully fogged before showing.
-  scene.fog = new THREE.Fog(0xa898a0, 165, 690);
-  scene.background = new THREE.Color(0x35425c);
+  scene.fog = new THREE.Fog(0xc2b6a6, 320, 900);
+  scene.background = new THREE.Color(0x3a4860);
 
   // Boosted cool-sky / mossy-ground hemisphere bounce (Pass 3):
   // shaded Highland slopes stay rich readable heather & slate-green
   // instead of pitch-black charcoal; sun eased 1.45 → 1.3 so sunlit
   // slopes glow mossy emerald/olive, never blown-out beige.
-  const hemi = new THREE.HemisphereLight(0xa9bedd, 0x5c6e43, 1.05);
+  const hemi = new THREE.HemisphereLight(0xc8d4de, 0x84945c, 1.36);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffc878, 1.3);
+  const sun = new THREE.DirectionalLight(0xffc878, 1.4);
   sun.position.copy(SUN_DIR).multiplyScalar(120);
   sun.castShadow = false;
   scene.add(sun);
