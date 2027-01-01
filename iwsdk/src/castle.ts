@@ -87,7 +87,7 @@ function bakeLit(
   const yRef = opts.yRef ?? CASTLE_ANCHOR.y;
   const yRange = opts.yRange ?? 40;
   const rim = opts.rim ?? 0.42;
-  const creviceK = opts.crevice ?? 0.5;
+  const creviceK = opts.crevice ?? 0.64;
   for (let i = 0; i < n; i++) {
     N.set(nor.getX(i), nor.getY(i), nor.getZ(i)).normalize();
     const ndl = Math.max(0, N.dot(sunDir));
@@ -129,6 +129,30 @@ function cone(
   x: number, y: number, z: number,
 ): THREE.BufferGeometry {
   return xform(new THREE.ConeGeometry(r, h, segs, 1), x, y, z, 0, 0, 0, 1, 1, 1);
+}
+
+// Gothic window: rectangular shaft plus a pointed arch cap.
+function archWindow(
+  w: number, h: number, d: number,
+  x: number, y: number, z: number,
+  rx = 0, ry = 0, rz = 0,
+): THREE.BufferGeometry {
+  const thinX = w <= d;
+  const span = thinX ? d : w;
+  const thick = thinX ? w : d;
+  const shaftH = h * 0.70;
+  const shaft = new THREE.BoxGeometry(w, shaftH, d);
+  shaft.translate(0, -h * 0.12, 0);
+  const archR = span * 0.52;
+  const cap = new THREE.CylinderGeometry(archR, archR, thick, 7, 1, false, 0, Math.PI);
+  if (thinX) cap.rotateZ(Math.PI / 2);
+  else cap.rotateX(Math.PI / 2);
+  cap.translate(0, shaftH * 0.5 - h * 0.12, 0);
+  const merged = mergeParts([
+    shaft.index ? shaft.toNonIndexed() : shaft,
+    cap.index ? cap.toNonIndexed() : cap,
+  ]);
+  return xform(merged, x, y, z, rx, ry, rz, 1, 1, 1);
 }
 
 function makeStoneTexture(): THREE.CanvasTexture {
@@ -315,8 +339,8 @@ function turret(
     SLATE, sunDir, { yRef: baseY + h, yRange: 12, rim: 0.22 },
   ));
   // Two glowing lancets on the pitch-facing side (+Z).
-  windows.push(box(0.55, 1.7, 0.18, x, baseY + h * 0.55, z + r * 0.92));
-  windows.push(box(0.45, 1.35, 0.18, x + r * 0.55, baseY + h * 0.72, z + r * 0.7, 0, 0.6, 0));
+  windows.push(archWindow(0.55, 1.7, 0.18, x, baseY + h * 0.55, z + r * 0.92));
+  windows.push(archWindow(0.45, 1.35, 0.18, x + r * 0.55, baseY + h * 0.72, z + r * 0.7, 0, 0.6, 0));
 }
 
 export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
@@ -421,8 +445,8 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   stone.push(bakeLit(box(4.2, 7.5, 1.2, ax - 8, top + 3.6, az + 16.4), 0x2a2420, sunDir, { yRef: top, yRange: 12, rim: 0.05 }));
   roofs.push(bakeLit(box(11.2, 1.1, 4.6, ax - 8, top + 13.2, az + 12, 0, 0, 0.42), SLATE, sunDir, { yRef: top, yRange: 16 }));
   roofs.push(bakeLit(box(11.2, 1.1, 4.6, ax - 8, top + 13.2, az + 12, 0, 0, -0.42), SLATE, sunDir, { yRef: top, yRange: 16 }));
-  windows.push(box(1.3, 2.4, 0.2, ax - 11, top + 6.5, az + 16.1));
-  windows.push(box(1.3, 2.4, 0.2, ax - 5, top + 6.5, az + 16.1));
+  windows.push(archWindow(1.3, 2.4, 0.2, ax - 11, top + 6.5, az + 16.1));
+  windows.push(archWindow(1.3, 2.4, 0.2, ax - 5, top + 6.5, az + 16.1));
 
   // Great Hall: pitched gable facing the pitch.
   const hx = ax + 2;
@@ -438,8 +462,8 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   // Tall lancet row on the pitch facade (+Z) — enlarged in Pass 2 so
   // the amber glass reads from the stadium 180 m away.
   for (let i = -3; i <= 3; i++) {
-    windows.push(box(1.3, 3.9, 0.22, hx + i * 2.6, top + 6.2, hz + 6.12));
-    windows.push(box(0.95, 1.9, 0.18, hx + i * 2.6, top + 10.8, hz + 6.12));
+    windows.push(archWindow(1.3, 3.9, 0.22, hx + i * 2.6, top + 6.2, hz + 6.12));
+    windows.push(archWindow(0.95, 1.9, 0.18, hx + i * 2.6, top + 10.8, hz + 6.12));
   }
   // Rose / great window.
   windows.push(cyl(2.1, 2.1, 0.3, 10, hx, top + 13.4, hz + 6.15, 0));
@@ -461,9 +485,9 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   stone.push(bakeLit(cyl(0.35, 0.22, 6.5, 5, atx, top + atH + 16.2, atz), 0xc9a24a, sunDir, { yRef: top + atH, yRange: 16, rim: 0.5 }));
   for (let lvl = 0; lvl < 5; lvl++) {
     const y = top + 8 + lvl * 7.4;
-    windows.push(box(0.9, 2.1, 0.2, atx, y, atz + 4.7));
-    windows.push(box(0.7, 1.6, 0.2, atx + 3.4, y + 2.2, atz + 3.2, 0, 0.7, 0));
-    windows.push(box(0.7, 1.6, 0.2, atx - 3.4, y + 1.1, atz + 3.2, 0, -0.7, 0));
+    windows.push(archWindow(0.9, 2.1, 0.2, atx, y, atz + 4.7));
+    windows.push(archWindow(0.7, 1.6, 0.2, atx + 3.4, y + 2.2, atz + 3.2, 0, 0.7, 0));
+    windows.push(archWindow(0.7, 1.6, 0.2, atx - 3.4, y + 1.1, atz + 3.2, 0, -0.7, 0));
   }
 
   // Bell tower (square, slightly shorter, −X).
@@ -477,8 +501,8 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   stone.push(bakeLit(box(0.6, 4.2, 3.4, btx + 3.85, top + btH - 3.2, btz), 0x1a1612, sunDir, { yRef: top, yRange: btH, rim: 0.05 }));
   roofs.push(bakeLit(cone(6.4, 9.2, 8, btx, top + btH + 2.4 + 4.6, btz), SLATE, sunDir, { yRef: top + btH, yRange: 12 }));
   for (let lvl = 0; lvl < 4; lvl++) {
-    windows.push(box(1.0, 2.0, 0.2, btx - 1.6, top + 7 + lvl * 6.4, btz + 3.75));
-    windows.push(box(1.0, 2.0, 0.2, btx + 1.6, top + 7 + lvl * 6.4, btz + 3.75));
+    windows.push(archWindow(1.0, 2.0, 0.2, btx - 1.6, top + 7 + lvl * 6.4, btz + 3.75));
+    windows.push(archWindow(1.0, 2.0, 0.2, btx + 1.6, top + 7 + lvl * 6.4, btz + 3.75));
   }
 
   // Clustered conical turrets at varied heights.
@@ -511,13 +535,13 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   roofs.push(bakeLit(box(9.2, 0.9, 8.4, btx - 8, top + 11.6, btz + 4 + 2.0, 0.52, 0, 0), SLATE, sunDir, { yRef: top + 8, yRange: 10 }));
   roofs.push(bakeLit(box(9.2, 0.9, 8.4, btx - 8, top + 11.6, btz + 4 - 2.0, -0.52, 0, 0), SLATE, sunDir, { yRef: top + 8, yRange: 10 }));
   for (const oz of [-4, 0, 4]) {
-    windows.push(box(0.2, 2.6, 1.1, btx - 12.05, top + 5.4, btz + 4 + oz));
+    windows.push(archWindow(0.2, 2.6, 1.1, btx - 12.05, top + 5.4, btz + 4 + oz));
   }
 
   // Dormers on the Great Hall roof.
   for (const ox of [-7, -2.5, 2.5, 7]) {
     roofs.push(bakeLit(box(2.4, 1.6, 2.2, hx + ox, top + 16.8, hz + 3.4, 0.35, 0, 0), SLATE, sunDir, { yRef: top + 12, yRange: 8 }));
-    windows.push(box(1.1, 1.1, 0.18, hx + ox, top + 16.5, hz + 4.3));
+    windows.push(archWindow(1.1, 1.1, 0.18, hx + ox, top + 16.5, hz + 4.3));
   }
 
   // Corner bartizans on the curtain.
@@ -546,10 +570,10 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   chimney(ax + 8, top + 18.6, az - 8);
   chimney(btx - 8, top + 13.2, btz + 4);
   for (let lvl = 0; lvl < 3; lvl++) {
-    windows.push(box(0.2, 1.9, 1.0, ax + 1.9, top + 5 + lvl * 4.4, az - 8 - 2.5 + lvl * 0.1));
-    windows.push(box(0.2, 1.9, 1.0, ax + 1.9, top + 6.2 + lvl * 4.4, az - 8 + 2.5));
-    windows.push(box(0.2, 1.9, 1.0, btx - 3.75, top + 7 + lvl * 6.4, btz - 1.6));
-    windows.push(box(0.2, 1.9, 1.0, btx - 3.75, top + 7 + lvl * 6.4, btz + 1.6));
+    windows.push(archWindow(0.2, 1.9, 1.0, ax + 1.9, top + 5 + lvl * 4.4, az - 8 - 2.5 + lvl * 0.1));
+    windows.push(archWindow(0.2, 1.9, 1.0, ax + 1.9, top + 6.2 + lvl * 4.4, az - 8 + 2.5));
+    windows.push(archWindow(0.2, 1.9, 1.0, btx - 3.75, top + 7 + lvl * 6.4, btz - 1.6));
+    windows.push(archWindow(0.2, 1.9, 1.0, btx - 3.75, top + 7 + lvl * 6.4, btz + 1.6));
   }
   for (const [gx, gz] of [[ax - 12.6, az + 15.8], [ax - 3.4, az + 15.8], [ax - 12.6, az + 8.2], [ax - 3.4, az + 8.2]] as [number, number][]) {
     roofs.push(bakeLit(cone(1.15, 3.4, 6, gx, top + 13.8, gz), SLATE, sunDir, { yRef: top + 12, yRange: 10, rim: 0.3 }));
@@ -560,18 +584,18 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   // gable, bell-tower east face, keep east face and gatehouse sides —
   // the lit windows must sparkle across the valley at dusk.
   for (const oz of [-3.2, 0, 3.2]) {
-    windows.push(box(0.2, 3.1, 1.25, hx - 11.15, top + 6.0, hz + oz));
-    windows.push(box(0.18, 1.7, 0.95, hx - 11.15, top + 10.6, hz + oz));
+    windows.push(archWindow(0.2, 3.1, 1.25, hx - 11.15, top + 6.0, hz + oz));
+    windows.push(archWindow(0.18, 1.7, 0.95, hx - 11.15, top + 10.6, hz + oz));
   }
   for (let lvl = 0; lvl < 4; lvl++) {
-    windows.push(box(0.2, 2.0, 1.0, btx + 3.75, top + 7 + lvl * 6.4, btz - 1.6));
-    windows.push(box(0.2, 2.0, 1.0, btx + 3.75, top + 7 + lvl * 6.4, btz + 1.6));
-    windows.push(box(0.2, 1.9, 1.0, ax + 14.05, top + 5 + lvl * 4.2, az - 8 - 2.2));
-    windows.push(box(0.2, 1.9, 1.0, ax + 14.05, top + 6.2 + lvl * 4.2, az - 8 + 2.2));
+    windows.push(archWindow(0.2, 2.0, 1.0, btx + 3.75, top + 7 + lvl * 6.4, btz - 1.6));
+    windows.push(archWindow(0.2, 2.0, 1.0, btx + 3.75, top + 7 + lvl * 6.4, btz + 1.6));
+    windows.push(archWindow(0.2, 1.9, 1.0, ax + 14.05, top + 5 + lvl * 4.2, az - 8 - 2.2));
+    windows.push(archWindow(0.2, 1.9, 1.0, ax + 14.05, top + 6.2 + lvl * 4.2, az - 8 + 2.2));
   }
   for (const gy2 of [top + 4.5, top + 8.5]) {
-    windows.push(box(0.2, 2.2, 1.1, ax - 13.05, gy2, az + 12));
-    windows.push(box(1.1, 2.2, 0.2, ax - 8, gy2, az + 8.05));
+    windows.push(archWindow(0.2, 2.2, 1.1, ax - 13.05, gy2, az + 12));
+    windows.push(archWindow(1.1, 2.2, 0.2, ax - 8, gy2, az + 8.05));
   }
 
   const stoneGeo = mergeParts(stone);
@@ -598,6 +622,7 @@ export function buildCastle(scene: Scene, sunDir: THREE.Vector3): CastleVisual {
   const roofMat = new THREE.MeshLambertMaterial({
     map: slatePbr.map,
     normalMap: slatePbr.normalMap,
+    normalScale: new THREE.Vector2(0.9, 0.9),
     // Blue-grey slate tint: product with the dark SLATE bake sits
     // near #364352, contrasting crisply with the pale walls.
     vertexColors: true,

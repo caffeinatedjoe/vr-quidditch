@@ -143,11 +143,77 @@ async function applyHdriSky(scene: Scene, renderer: THREE.WebGLRenderer): Promis
     sky.name = 'HdriSky';
     scene.add(sky);
     freezeStaticTree(sky);
-    // Environment stays the canvas-baked PMREM from Pass 4: baking
-    // the photo via PMREM.fromScene recompiles every lit material
-    // under a second envmap height (+1 sky RT program) for a
-    // reflection difference the small metal parts don't show.
+    bakeHdriEnvironment(scene, renderer, sky);
   } catch { /* keep canvas-baked gradient env + solid background */ }
+}
+
+// Bake the photo sky into the environment so gold, brass, the Snitch,
+// Bludgers and the loch reflect the same sky the player sees.
+function bakeHdriEnvironment(scene: Scene, renderer: THREE.WebGLRenderer, sky: THREE.Mesh): void {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const envSky = new THREE.Mesh(sky.geometry, sky.material);
+  envSky.rotation.copy(sky.rotation);
+  envScene.add(envSky);
+  const rt = pmrem.fromScene(envScene, 0.04, 0.1, 900);
+  const prev = scene.environment;
+  scene.environment = rt.texture;
+  scene.environmentIntensity = 1.05;
+  if (prev && prev !== rt.texture) prev.dispose();
+  pmrem.dispose();
+  scene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      if (m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) m.needsUpdate = true;
+    }
+  });
+}
+
+function buildCloudLayer(scene: Scene): void {
+  const uTime = { value: 0 };
+  timeUniforms.push(uTime);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.BackSide,
+    fog: false,
+    uniforms: { uTime },
+    vertexShader: [
+      'varying vec3 vPos;',
+      'void main() {',
+      '  vPos = position;',
+      '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+      '}',
+    ].join('\n'),
+    fragmentShader: [
+      'uniform float uTime;',
+      'varying vec3 vPos;',
+      'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+      'float noise(vec2 p){',
+      '  vec2 i = floor(p); vec2 f = fract(p);',
+      '  vec2 u = f * f * (3.0 - 2.0 * f);',
+      '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);',
+      '}',
+      'void main() {',
+      '  vec3 d = normalize(vPos);',
+      '  if (d.y < 0.04) discard;',
+      '  vec2 uv = vec2(atan(d.z, d.x) * 0.55, d.y * 1.8);',
+      '  float n = noise(uv * 3.2 + vec2(uTime * 0.012, 0.0));',
+      '  n += 0.5 * noise(uv * 7.1 - vec2(uTime * 0.008, uTime * 0.004));',
+      '  float clouds = smoothstep(0.62, 0.92, n) * smoothstep(0.06, 0.28, d.y);',
+      '  vec3 col = mix(vec3(0.78, 0.74, 0.70), vec3(0.96, 0.90, 0.78), d.y);',
+      '  gl_FragColor = vec4(col, clouds * 0.28);',
+      '}',
+    ].join('\n'),
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(400, 20, 12), mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -9;
+  mesh.name = 'DriftClouds';
+  scene.add(mesh);
+  freezeStaticTree(mesh);
 }
 
 function bakeGoldenHourEnvironment(scene: Scene, renderer: THREE.WebGLRenderer): void {
@@ -165,18 +231,36 @@ function makeGrassTexture() {
   const [cv, ctx] = canvas(2048, 768);
   const stripes = 24;
   const sw = cv.width / stripes;
+  // Base turf: muted olive-green with hue drift, then softer mow stripes.
+  ctx.fillStyle = '#2a5c28';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < 48; i++) {
+    const x = (i * 97) % cv.width;
+    const y = (i * 53) % cv.height;
+    const g = ctx.createRadialGradient(x, y, 8, x, y, 180 + (i % 5) * 30);
+    const warm = i % 3 === 0;
+    g.addColorStop(0, warm ? 'rgba(92,108,42,0.22)' : 'rgba(28,72,30,0.20)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cv.width, cv.height);
+  }
   for (let i = 0; i < stripes; i++) {
     const even = i % 2 === 0;
-    ctx.fillStyle = even ? '#2e7c2c' : '#236626';
+    ctx.fillStyle = even ? 'rgba(58,112,46,0.42)' : 'rgba(28,78,32,0.38)';
     ctx.fillRect(i * sw, 0, sw, cv.height);
-    ctx.fillStyle = even ? 'rgba(200,230,110,0.14)' : 'rgba(0,0,0,0.14)';
-    ctx.fillRect(i * sw, 0, 5, cv.height);
+    ctx.fillStyle = even ? 'rgba(186,206,96,0.10)' : 'rgba(0,0,0,0.10)';
+    ctx.fillRect(i * sw, 0, 4, cv.height);
   }
-  for (let i = 0; i < 22000; i++) {
+  for (let i = 0; i < 36000; i++) {
     const x = Math.random() * cv.width;
     const y = Math.random() * cv.height;
-    ctx.fillStyle = Math.random() < 0.55 ? 'rgba(18,48,14,0.22)' : 'rgba(170,210,90,0.14)';
-    ctx.fillRect(x, y, 1, 2 + (Math.random() * 3) | 0);
+    const blade = Math.random();
+    ctx.fillStyle = blade < 0.4
+      ? 'rgba(16,42,14,0.28)'
+      : blade < 0.75
+        ? 'rgba(150,176,78,0.16)'
+        : 'rgba(86,78,36,0.14)';
+    ctx.fillRect(x, y, 1, 2 + (Math.random() * 4) | 0);
   }
   const wear = (cx: number, cy: number, rx: number, ry: number, a: number) => {
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
@@ -388,6 +472,42 @@ function lambertMaps(p: PbrMaps): { map?: THREE.Texture; normalMap?: THREE.Textu
   if (p.map) out.map = p.map;
   if (p.normalMap) out.normalMap = p.normalMap;
   return out;
+}
+
+// Cheap roughness-driven sheen on Lambert surfaces. Keeps the cheaper
+// Lambert program while letting shipped roughness maps break up the
+// otherwise uniform matte wood/stone/grass.
+function applyRoughnessSheen(
+  mat: THREE.MeshLambertMaterial,
+  roughnessMap: THREE.Texture | undefined,
+  amount: number,
+  key: string,
+): void {
+  if (!roughnessMap) return;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms['uRoughMap'] = { value: roughnessMap };
+    shader.uniforms['uSheen'] = { value: amount };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRoughUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRoughUv = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec2 vRoughUv;\nuniform sampler2D uRoughMap;\nuniform float uSheen;',
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        [
+          '{',
+          '  float rough = texture2D(uRoughMap, vRoughUv).g;',
+          '  float gloss = 1.0 - rough;',
+          '  gl_FragColor.rgb += vec3(1.0, 0.93, 0.78) * gloss * gloss * uSheen;',
+          '}',
+          '#include <dithering_fragment>',
+        ].join('\n'),
+      );
+  };
+  mat.customProgramCacheKey = () => key;
 }
 
 function scaledColor(hex: number, scale: number): THREE.Color {
@@ -927,9 +1047,9 @@ function buildHoops(scene: Scene, goldParts: THREE.BufferGeometry[]): Group {
 function makeGoldMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     ...pbrMaps('metal', 1, true),
-    color: 0xf2cf6e, metalness: 1.0, roughness: 0.3,
+    color: 0xf2cf6e, metalness: 1.0, roughness: 0.22,
     vertexColors: true,
-    envMapIntensity: 1.7, emissive: 0x6b4d08, emissiveIntensity: 0.3,
+    envMapIntensity: 1.85, emissive: 0x6b4d08, emissiveIntensity: 0.22,
   });
 }
 function buildFacadeGeometry(): THREE.BufferGeometry {
@@ -1022,6 +1142,7 @@ function buildStands(
     ...lambertMaps(pbrMaps('wood', 2)), vertexColors: true,
   });
   blockMat.color = scaledColor(0xd3af83, 1.12);
+  applyRoughnessSheen(blockMat, pbrMaps('wood', 2).roughnessMap, 0.16, 'quest-wood-sheen');
   // Pass 5: tier blocks bake into ONE merged mesh (non-instanced) so
   // the wood Lambert shares the terrain/stone shader program.
   const blockMatrices: THREE.Matrix4[] = [];
@@ -1831,14 +1952,17 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
 
   bakeGoldenHourEnvironment(scene, renderer);
   void applyHdriSky(scene, renderer);
+  buildCloudLayer(scene);
 
-  const grassDetail = pbrMaps('grass', 18, false, { albedo: false });
+  const grassMaps = pbrMaps('grass', 18, false, { albedo: false });
   const fieldMat = new THREE.MeshLambertMaterial({
     map: makeGrassTexture(),
-    normalMap: grassDetail.normalMap,
+    normalMap: grassMaps.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     vertexColors: true,
   });
-  fieldMat.color = new THREE.Color(1.1, 1.1, 1.1);
+  fieldMat.color = new THREE.Color(1.04, 1.06, 1.0);
+  applyRoughnessSheen(fieldMat, grassMaps.roughnessMap, 0.08, 'quest-grass-sheen');
   const fieldGeo = new THREE.CircleGeometry(1, 48);
   setConstantColor(fieldGeo, new THREE.Color(1, 1, 1));
   const field = new THREE.Mesh(fieldGeo, fieldMat);
@@ -1866,11 +1990,13 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   // Pass 5 merged static draws: stone (plinth+facade+tower boxes),
   // trim (stands+towers+lanterns), cloth (banners+drapes+pennants),
   // gold (hoops+bronze+finials) — 4 draws replacing 11.
+  const stoneMaps = pbrMaps('stone', 3);
   const stoneMat = new THREE.MeshLambertMaterial({
-    ...lambertMaps(pbrMaps('stone', 3)),
+    ...lambertMaps(stoneMaps),
     vertexColors: true,
   });
   stoneMat.color = new THREE.Color(1.12, 1.12, 1.12);
+  applyRoughnessSheen(stoneMat, stoneMaps.roughnessMap, 0.12, 'quest-stone-sheen');
   const stoneMesh = new THREE.Mesh(mergeGeometries(stoneParts), stoneMat);
   stoneMesh.frustumCulled = false;
   stoneMesh.name = 'StadiumStone';

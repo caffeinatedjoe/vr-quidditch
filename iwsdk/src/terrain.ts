@@ -596,12 +596,28 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3): TerrainVisual
   // Tiled grass detail normal so close-up ground has real texture
   // under the macro map (matte, low env: no shiny beige blowout).
   const detailNormal = pbrMaps('grass', 110, false, { albedo: false, roughness: false }).normalMap;
+  const grassRough = pbrMaps('grass', 110, false, { albedo: false }).roughnessMap;
   const terrainMat = new THREE.MeshLambertMaterial({
     map: macroTex,
     normalMap: detailNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.72, 0.72),
     vertexColors: true,
   });
+  if (grassRough) {
+    terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms['uRoughMap'] = { value: grassRough };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vRoughUv;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRoughUv = uv;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vRoughUv;\nuniform sampler2D uRoughMap;')
+        .replace(
+          '#include <dithering_fragment>',
+          '{ float rough = texture2D(uRoughMap, vRoughUv * 18.0).g; float gloss = 1.0 - rough; gl_FragColor.rgb += vec3(0.92, 0.95, 0.78) * gloss * gloss * 0.05; }\n#include <dithering_fragment>',
+        );
+    };
+    terrainMat.customProgramCacheKey = () => 'quest-terrain-sheen';
+  }
   // Pass 5: Lambert (was Standard); 1.12x offsets the lost IBL term.
   terrainMat.color = new THREE.Color(1.12, 1.12, 1.12);
   const mesh = new THREE.Mesh(merged, terrainMat);
