@@ -3,8 +3,8 @@
 // articulated bat wings with scalloped membrane, clawed legs and a
 // bronze-spiked tail mace. ONE merged mesh / ONE draw call (+ flame).
 // Animation is GPU vertex-shader only (aWing/aFlex attributes, zero CPU
-// per-frame allocation): shoulder pitch, elbow + wrist lag, membrane
-// ripple, body heave, sinuous tail/neck wave, hinged jaw synced to flame.
+// per-frame allocation): asymmetric Horntail wingbeat, elbow + wrist lag,
+// membrane cup and feather, body heave, tail counter-sway, hinged jaw.
 // Surface detail is procedural in the fragment shader (triplanar-projected
 // overlapping scales with derivative bump, mottling, membrane veins and
 // amber backlit translucency) — no textures, no alphaTest, no shadows.
@@ -1150,80 +1150,100 @@ void main() {
   float side = aWing.y;
   float chord = aWing.z;
 
-  // Heavy wingbeat: burst/glide envelope, shoulder pitch driving the
-  // whole wing, elbow + wrist lag travelling outboard, membrane ripple.
-  // Pass 2 amplitudes are tamed so the silhouette stays a SPREAD dragon
-  // through the whole cycle (never a folded umbrella): modest joint
-  // angles, slight dihedral bias so the glide holds wings level.
+  // Heavy Horntail stroke. Phase warp makes the downstroke the fast power
+  // stroke and the recovery slower. Joints turn distal-first around the
+  // rest pivots so the wing stays one spread sail: a readable arc, a cupped
+  // drive, and a lagged tip. The downstroke stops beside the body.
+  float ph = uTime * 2.72;
+  float warp = ph - 0.42 * sin(ph);
+  float stroke = sin(warp); // +1 wings high, -1 bottom of the downstroke
+  float up = max(stroke, 0.0);
+  float down = max(-stroke, 0.0);
+  float glide = smoothstep(-0.02, 0.58, sin(uTime * 0.17 + 0.35));
+  float amp = mix(0.36, 1.0, glide);
+  // Nose lifts as the wings finish the drive, and dips on the recovery.
+  float bodyPitch = (-down * 0.036 + up * 0.016) * amp;
+
+  // Body answers the stroke before the wings hinge, so the roots stay seated.
+  transformed = rotX(transformed, vec3(0.0, 0.35, 0.55), bodyPitch);
+  onormal = rotXN(onormal, bodyPitch);
+  transformed.y += (down * 0.055 - up * 0.030) * amp;
+
   if (span > 0.001) {
-    float ph = uTime * 3.55;
-    float burst = pow(0.5 + 0.5 * sin(uTime * 0.34 + 0.7), 1.4);
-    float amp = mix(0.30, 1.0, burst);
-    float aShoulder = (sin(ph) * 0.36 + 0.04) * amp;
-    float aElbow = sin(ph - 0.50) * 0.22 * amp;
-    float aWrist = sin(ph - 0.95) * 0.26 * amp;
-    float wElbow = smoothstep(0.14, 0.20, span);
-    float wWrist = smoothstep(0.30, 0.36, span);
+    // Dihedral bias. The upstroke lifts into a clear V; the downstroke
+    // finishes beside the body so the wing never hangs as a curtain.
+    float aShoulder = (stroke * 0.21 + 0.10) * amp;
+    // Outer joints lag the shoulder and stay nearly extended.
+    float aElbow = (sin(warp - 0.64) * 0.09 + down * 0.02 - up * 0.025) * amp;
+    float aWrist = (sin(warp - 1.18) * 0.11 - up * 0.02 + down * 0.016) * amp;
+    float wElbow = smoothstep(0.12, 0.22, span);
+    float wWrist = smoothstep(0.28, 0.38, span);
     vec3 pShoulder = vec3(side * 0.55, 0.95, 1.55);
     vec3 pElbow = vec3(side * 2.90, 1.38, 2.00);
     vec3 pWrist = vec3(side * 5.10, 1.55, 1.15);
-    transformed = rotZ(transformed, pShoulder, aShoulder * side);
-    onormal = rotZN(onormal, aShoulder * side);
-    transformed = rotZ(transformed, pElbow, aElbow * wElbow * side);
-    onormal = rotZN(onormal, aElbow * wElbow * side);
+    // Distal joints first. Shoulder-first leaves the elbow and wrist pivots
+    // behind the moving wing and twists the sail onto its edge.
     transformed = rotZ(transformed, pWrist, aWrist * wWrist * side);
     onormal = rotZN(onormal, aWrist * wWrist * side);
-    // Outer-span flex wave + trailing-edge flutter + downstroke sweep-back.
-    transformed.y += sin(ph - span * 4.6 + chord * 2.4) * 0.13 * span * (0.35 + 0.65 * chord) * amp;
-    transformed.y += sin(uTime * 9.0 - span * 16.0) * 0.022 * span * chord * amp;
-    transformed.z -= max(sin(ph - 0.85), 0.0) * span * span * 0.65 * amp;
+    transformed = rotZ(transformed, pElbow, aElbow * wElbow * side);
+    onormal = rotZN(onormal, aElbow * wElbow * side);
+    transformed = rotZ(transformed, pShoulder, aShoulder * side);
+    onormal = rotZN(onormal, aShoulder * side);
+    // Trailing edge cups to catch air, then feathers upward on the recovery.
+    transformed.y -= down * chord * span * 0.12 * amp;
+    transformed.y += up * chord * span * 0.055 * amp;
+    // Spanwise lag keeps the tip a beat behind the root instead of a rigid plank.
+    transformed.y += sin(warp - span * 1.35) * 0.085 * span * amp;
+    transformed.y += sin(warp - span * 2.6 + chord * 1.6) * 0.032 * span * (0.30 + 0.70 * chord) * amp;
+    transformed.y += sin(uTime * 6.4 - span * 9.5) * 0.014 * span * chord * amp;
+    // Power stroke sweeps the hand back; recovery reaches forward.
+    transformed.z -= down * span * span * 0.88 * amp;
+    transformed.z += up * span * span * 0.34 * amp;
   }
 
-  // Hind-leg trailing sway (feet only tag aWing.z via opts.leg; span==0):
-  // pivots at the hip (inside the flank, so the attachment never tears),
-  // knee and hock, each lagging the wingbeat (uTime*3.55) a little more
-  // distally, plus a distal heave weighted t^2 from the hip. Zero allocs.
+  // Hind-leg trailing sway, lagging the same stroke. Span stays 0 so the
+  // wing block skips these vertices.
   if (chord < -0.001) {
     float legTag = -chord;
     float legSide = side != 0.0 ? side : (position.x >= 0.0 ? 1.0 : -1.0);
-    float legPh = uTime * 3.55;
-    float legAmp = mix(0.55, 1.0, pow(0.5 + 0.5 * sin(uTime * 0.34 + 0.7), 1.4));
+    float legAmp = amp;
     vec3 hipP = vec3(legSide * 0.58, 0.02, -2.02);
-    float hipA = sin(legPh - 0.85) * 0.038 * legAmp * legTag;
+    float hipA = (down * 0.06 - up * 0.025) * legAmp * legTag;
     transformed = rotX(transformed, hipP, hipA);
     onormal = rotXN(onormal, hipA);
     float beyondKnee = clamp((-position.z - 3.65) / 1.1, 0.0, 1.0);
     beyondKnee = beyondKnee * beyondKnee * (3.0 - 2.0 * beyondKnee);
-    float kneeA = sin(legPh - 1.15) * 0.045 * legAmp * legTag;
+    float kneeA = sin(warp - 1.05) * 0.07 * legAmp * legTag;
     transformed = mix(transformed, rotX(transformed, vec3(legSide * 0.90, -0.52, -4.15), kneeA), beyondKnee);
     float beyondHock = clamp((-position.z - 5.25) / 1.0, 0.0, 1.0);
     beyondHock = beyondHock * beyondHock * (3.0 - 2.0 * beyondHock);
-    float hockA = sin(legPh - 1.45) * 0.055 * legAmp * legTag;
+    float hockA = sin(warp - 1.45) * 0.08 * legAmp * legTag;
     transformed = mix(transformed, rotX(transformed, vec3(legSide * 0.84, -0.34, -5.45), hockA), beyondHock);
     float tDist = clamp((-position.z - 2.05) / 4.4, 0.0, 1.0);
     float legW = legTag * tDist * tDist;
-    transformed.y += sin(legPh - 1.05 - tDist * 0.55) * 0.055 * legW * legAmp;
-    transformed.x += sin(legPh - 1.35 - tDist * 0.5) * 0.035 * legW * legSide * legAmp;
+    transformed.y += sin(warp - 1.15 - tDist * 0.55) * 0.08 * legW * legAmp;
+    transformed.z -= down * 0.10 * legW * legAmp;
+    transformed.x += sin(warp - 1.35 - tDist * 0.5) * 0.04 * legW * legSide * legAmp;
   }
 
-  // Body heave answering the downstroke + slow breathing at the chest.
-  transformed.y += sin(uTime * 3.55 - 0.5) * 0.075;
   float breath = sin(uTime * 1.7) * 0.016 * aFlex.w;
   transformed.x *= 1.0 + breath;
   transformed.y += breath * 0.35 * aFlex.w;
 
-  // Sinuous tail wave travelling toward the mace.
+  // Tail rises against the downstroke, then a slower wave runs out to the mace.
   float tailW = aFlex.x;
   if (tailW > 0.001) {
-    transformed.y += sin(uTime * 2.25 + position.z * 0.55) * 0.36 * tailW;
-    transformed.x += sin(uTime * 1.65 + position.z * 0.48) * 0.28 * tailW;
+    transformed.y += -stroke * 0.42 * tailW * amp;
+    transformed.y += sin(uTime * 1.45 + position.z * 0.58) * 0.16 * tailW;
+    transformed.x += sin(uTime * 1.10 + position.z * 0.44) * 0.26 * tailW;
+    transformed.z += stroke * 0.08 * tailW * amp;
   }
-  // Neck/head sway and a slow menacing pitch of the head.
+  // Neck follows late; the head stays steadier than the chest.
   float neckW = aFlex.y;
   if (neckW > 0.001) {
-    transformed.x += sin(uTime * 0.85 + position.z * 0.30) * 0.20 * neckW;
-    transformed.y += sin(uTime * 1.20 + position.z * 0.22) * 0.06 * neckW;
-    float headPitch = (sin(uTime * 0.45) * 0.055 + 0.03) * neckW;
+    transformed.x += sin(uTime * 0.85 + position.z * 0.30) * 0.16 * neckW;
+    transformed.y += sin(warp - 0.95) * 0.055 * neckW * amp;
+    float headPitch = (sin(uTime * 0.42) * 0.032 + 0.02 - bodyPitch * 0.85) * neckW;
     transformed = rotX(transformed, vec3(0.0, 1.52, 5.45), headPitch);
     onormal = rotXN(onormal, headPitch);
   }
@@ -1500,7 +1520,8 @@ export function dragonOrbit(
   out.hx /= len;
   out.hy /= len;
   out.hz /= len;
-  out.bank = Math.sin(2 * t) * 0.42;
+  // Bank into the figure-8, and lean a little harder through the tighter lobe.
+  out.bank = Math.sin(2.0 * t) * 0.48;
   return out;
 }
 
@@ -1550,13 +1571,23 @@ export function buildDragon(
   function update(time: number): void {
     uTime.value = time;
     dragonOrbit(time, pose);
-    group.position.set(pose.x, pose.y, pose.z);
+    // Same phase as the vertex shader: the body lifts as the downstroke bottoms out.
+    const beat = time * 2.72;
+    const warp = beat - 0.42 * Math.sin(beat);
+    const stroke = Math.sin(warp);
+    const glideRaw = Math.sin(time * 0.17 + 0.35);
+    const glideT = Math.min(1, Math.max(0, (glideRaw + 0.02) / 0.60));
+    const glide = glideT * glideT * (3 - 2 * glideT);
+    const flapAmp = 0.36 + 0.64 * glide;
+    group.position.set(pose.x, pose.y - stroke * 0.55 * flapAmp, pose.z);
     dummy.position.set(pose.x, pose.y, pose.z);
     dummy.up.set(0, 1, 0);
     look.set(pose.x + pose.hx, pose.y + pose.hy, pose.z + pose.hz);
     dummy.lookAt(look);
     group.quaternion.copy(dummy.quaternion);
     group.rotateZ(pose.bank);
+    // Positive rotateX drops the nose; lift it as the wings finish the drive.
+    group.rotateX(-stroke * 0.036 * flapAmp);
     // Flame puff envelope: 1.8 s blast every 11 s, fast rise, soft fall.
     const ph = time % 11;
     let env = 0;
