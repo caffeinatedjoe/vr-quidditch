@@ -51,24 +51,37 @@ export function formatTime(seconds: number | null | undefined): string {
 
 // Broom HUD: timer, best time and speed on a small panel. Redraws only
 // when the displayed string changes; the caller throttles to ~10 Hz.
-export function createBroomHud(): { mesh: Mesh; update: (timeSec: number, bestSec: number | null, speedMps: number) => void } {
-  const { ctx, texture, mesh } = makePanelMesh(512, 256, 0.36, 0.18);
+export function createBroomHud(): {
+  mesh: Mesh;
+  update: (timeSec: number, bestSec: number | null, speedMps: number, playerWins?: number, rivalWins?: number) => void;
+} {
+  const { ctx, texture, mesh } = makePanelMesh(512, 320, 0.36, 0.22);
   let lastKey = '';
-  function update(timeSec: number, bestSec: number | null, speedMps: number): void {
+  function update(
+    timeSec: number,
+    bestSec: number | null,
+    speedMps: number,
+    playerWins = 0,
+    rivalWins = 0,
+  ): void {
     const key =
-      formatTime(timeSec) + '|' + formatTime(bestSec) + '|' + Math.round(speedMps);
+      formatTime(timeSec) + '|' + formatTime(bestSec) + '|' + Math.round(speedMps) +
+      '|' + playerWins + '|' + rivalWins;
     if (key === lastKey) return;
     lastKey = key;
-    roundedPanel(ctx, 512, 256);
+    roundedPanel(ctx, 512, 320);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd777';
-    ctx.font = '700 72px system-ui, sans-serif';
-    ctx.fillText(formatTime(timeSec) + ' s', 256, 92);
+    ctx.font = '700 68px system-ui, sans-serif';
+    ctx.fillText(formatTime(timeSec) + ' s', 256, 84);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '500 40px system-ui, sans-serif';
-    ctx.fillText('Best ' + formatTime(bestSec) + ' s', 256, 158);
+    ctx.font = '500 36px system-ui, sans-serif';
+    ctx.fillText('Best ' + formatTime(bestSec) + ' s', 256, 142);
     ctx.fillStyle = '#9fd8ff';
-    ctx.fillText(Math.max(0, Math.round(speedMps)) + ' m/s', 256, 214);
+    ctx.fillText(Math.max(0, Math.round(speedMps)) + ' m/s', 256, 196);
+    ctx.fillStyle = '#f0d48a';
+    ctx.font = '600 32px system-ui, sans-serif';
+    ctx.fillText('You ' + playerWins + '   Rival ' + rivalWins, 256, 262);
     texture.needsUpdate = true;
   }
   update(0, null, 0);
@@ -77,22 +90,26 @@ export function createBroomHud(): { mesh: Mesh; update: (timeSec: number, bestSe
 
 // Caught panel: shown at the catch point, facing the player, for a few
 // seconds. Redrawn only when the result text changes.
-export function createCaughtPanel(): { mesh: Mesh; show: (caughtSec: number, bestSec: number | null) => void; hide: () => void } {
+export function createCaughtPanel(): {
+  mesh: Mesh;
+  show: (caughtSec: number, bestSec: number | null, stolen?: boolean) => void;
+  hide: () => void;
+} {
   const { ctx, texture, mesh } = makePanelMesh(1024, 384, 1.5, 0.56);
   let lastKey = '';
   mesh.visible = false;
-  function show(caughtSec: number, bestSec: number | null): void {
-    const key = formatTime(caughtSec) + '|' + formatTime(bestSec);
+  function show(caughtSec: number, bestSec: number | null, stolen = false): void {
+    const key = formatTime(caughtSec) + '|' + formatTime(bestSec) + '|' + (stolen ? '1' : '0');
     if (key !== lastKey) {
       lastKey = key;
       roundedPanel(ctx, 1024, 384);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffd777';
-      ctx.font = '700 92px system-ui, sans-serif';
-      ctx.fillText('Caught in ' + formatTime(caughtSec) + ' s', 512, 168);
+      ctx.fillStyle = stolen ? '#9fd8a8' : '#ffd777';
+      ctx.font = '700 84px system-ui, sans-serif';
+      ctx.fillText(stolen ? 'Rival caught it' : 'Caught in ' + formatTime(caughtSec) + ' s', 512, 168);
       ctx.fillStyle = '#ffffff';
       ctx.font = '500 48px system-ui, sans-serif';
-      ctx.fillText('Best ' + formatTime(bestSec) + ' s', 512, 268);
+      ctx.fillText(stolen ? formatTime(caughtSec) + ' s' : 'Best ' + formatTime(bestSec) + ' s', 512, 268);
       texture.needsUpdate = true;
     }
     mesh.visible = true;

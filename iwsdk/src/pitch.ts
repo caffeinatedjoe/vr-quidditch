@@ -26,6 +26,7 @@ import type { CrowdVisual } from './crowd.js';
 import { buildDragon } from './dragon.js';
 import type { DragonVisual } from './dragon.js';
 import { buildTowerFlameGeo } from './flame-geo.js';
+import { skyMoodAt, type SkyMood } from './sky-mood.js';
 
 export const PITCH_LENGTH = 120; // long axis (x), metres
 export const PITCH_WIDTH = 45; // short axis (z), metres
@@ -122,7 +123,11 @@ function makeEnvEquirectCanvas(): HTMLCanvasElement {
 // SUN_DIR (az ~-49.6deg) for the sphere UV convention. Falls back
 // to the canvas bake if KTX2 fails; the canvas PMREM environment
 // (baked above) stays in either case.
-async function applyHdriSky(scene: Scene, renderer: THREE.WebGLRenderer): Promise<void> {
+async function applyHdriSky(
+  scene: Scene,
+  renderer: THREE.WebGLRenderer,
+  skyMatOut: { mat: THREE.MeshBasicMaterial | null },
+): Promise<void> {
   void renderer;
   try {
     const tex = await skyTextureKtx2();
@@ -135,6 +140,7 @@ async function applyHdriSky(scene: Scene, renderer: THREE.WebGLRenderer): Promis
       fog: false,
       depthWrite: false,
     });
+    skyMatOut.mat = skyMat;
     const skyGeo = new THREE.SphereGeometry(420, 20, 10);
     const sky = new THREE.Mesh(skyGeo, skyMat);
     sky.rotation.y = 0.157;
@@ -171,15 +177,16 @@ function bakeHdriEnvironment(scene: Scene, renderer: THREE.WebGLRenderer, sky: T
   });
 }
 
-function buildCloudLayer(scene: Scene): void {
+function buildCloudLayer(scene: Scene): { uCloudAmt: { value: number } } {
   const uTime = { value: 0 };
+  const uCloudAmt = { value: 0.28 };
   timeUniforms.push(uTime);
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.BackSide,
     fog: false,
-    uniforms: { uTime },
+    uniforms: { uTime, uCloudAmt },
     vertexShader: [
       'varying vec3 vPos;',
       'void main() {',
@@ -189,6 +196,7 @@ function buildCloudLayer(scene: Scene): void {
     ].join('\n'),
     fragmentShader: [
       'uniform float uTime;',
+      'uniform float uCloudAmt;',
       'varying vec3 vPos;',
       'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
       'float noise(vec2 p){',
@@ -204,7 +212,7 @@ function buildCloudLayer(scene: Scene): void {
       '  n += 0.5 * noise(uv * 7.1 - vec2(uTime * 0.008, uTime * 0.004));',
       '  float clouds = smoothstep(0.62, 0.92, n) * smoothstep(0.06, 0.28, d.y);',
       '  vec3 col = mix(vec3(0.78, 0.74, 0.70), vec3(0.96, 0.90, 0.78), d.y);',
-      '  gl_FragColor = vec4(col, clouds * 0.28);',
+      '  gl_FragColor = vec4(col, clouds * uCloudAmt);',
       '}',
     ].join('\n'),
   });
@@ -214,6 +222,7 @@ function buildCloudLayer(scene: Scene): void {
   mesh.name = 'DriftClouds';
   scene.add(mesh);
   freezeStaticTree(mesh);
+  return { uCloudAmt };
 }
 
 function bakeGoldenHourEnvironment(scene: Scene, renderer: THREE.WebGLRenderer): void {
@@ -600,7 +609,11 @@ function ratioColor(numHex: number, denHex: number): THREE.Color {
 // aData/aDirW from the old per-material amps) or crowd sway (0,
 // per-vertex aCrowd = phase/localY/localX/ang baked from the
 // instanced crowd). Crowd fragments skip the atlas map sample.
-function makeClothMaterial(map: THREE.Texture, uExcitement: { value: number }): THREE.MeshLambertMaterial {
+function makeClothMaterial(
+  map: THREE.Texture,
+  uExcitement: { value: number },
+  uPlayFocus: { value: number },
+): THREE.MeshLambertMaterial {
   const uTime = { value: 0 };
   timeUniforms.push(uTime);
   const mat = new THREE.MeshLambertMaterial({
@@ -612,10 +625,11 @@ function makeClothMaterial(map: THREE.Texture, uExcitement: { value: number }): 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms['uTime'] = uTime;
     shader.uniforms['uExcitement'] = uExcitement;
+    shader.uniforms['uPlayFocus'] = uPlayFocus;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform float uTime;\nuniform float uExcitement;\nattribute vec3 aData;\nattribute vec3 aDirW;\nattribute vec4 aCrowd;\nattribute float aMode;\nvarying float vClothMode;',
+        '#include <common>\nuniform float uTime;\nuniform float uExcitement;\nuniform float uPlayFocus;\nattribute vec3 aData;\nattribute vec3 aDirW;\nattribute vec4 aCrowd;\nattribute float aMode;\nvarying float vClothMode;',
       )
       .replace(
         '#include <uv_vertex>',
@@ -643,6 +657,8 @@ function makeClothMaterial(map: THREE.Texture, uExcitement: { value: number }): 
           '    transformed.y += bob * 0.018;',
           '    float wave = sin(uTime * 5.2 - aCrowd.w * 6.0 + phase);',
           '    transformed.y += uExcitement * max(0.0, wave) * 0.22;',
+          '    float side = position.x >= 0.0 ? 1.0 : -1.0;',
+          '    transformed.y += max(0.0, side * uPlayFocus) * max(0.0, wave) * 0.18;',
           '    if (ly > 0.52) {',
           '      float arm = sin(uTime * 3.55 + phase * 1.7);',
           '      transformed.y += arm * (0.022 + uExcitement * 0.10);',
@@ -664,7 +680,7 @@ function makeClothMaterial(map: THREE.Texture, uExcitement: { value: number }): 
         ].join('\n'),
       );
   };
-  mat.customProgramCacheKey = () => 'quest-cloth-crowd-v1';
+  mat.customProgramCacheKey = () => 'quest-cloth-crowd-v2';
   return mat;
 }
 
@@ -1546,7 +1562,7 @@ function makeUnifiedFlameMaterial(
     side: THREE.FrontSide,
     fog: false,
     vertexColors: true,
-    uniforms: { uTime: flameTime, uPuff: flamePuff, uNoise: { value: noiseTex } },
+    uniforms: { uTime: flameTime, uPuff: flamePuff, uGain: { value: 1 }, uNoise: { value: noiseTex } },
     vertexShader: [
       'uniform float uTime;',
       'uniform float uPuff;',
@@ -1626,6 +1642,7 @@ function makeUnifiedFlameMaterial(
     fragmentShader: [
       'uniform float uTime;',
       'uniform float uPuff;',
+      'uniform float uGain;',
       'uniform sampler2D uNoise;',
       'varying vec3 vColor;',
       'varying vec2 vUv;',
@@ -1653,7 +1670,7 @@ function makeUnifiedFlameMaterial(
       '    float fade = smoothstep(0.95, 0.42, stream);',
       '    float spark = 0.68 + 0.32 * sin(uTime * 36.0 + vPhase * 12.56636);',
       '    vec3 sc = vec3(1.0, 0.74, 0.34) * spark;',
-      '    gl_FragColor = vec4(sc * vColor, fade * 0.86);',
+      '    gl_FragColor = vec4(sc * vColor * uGain, fade * 0.86);',
       '    return;',
       '  }',
       '    vec2 uvSlow = vUv * vec2(1.6, 2.4) + vec2(vPhase * 0.41, -uTime * 0.17 - vPhase * 1.9);',
@@ -1678,7 +1695,7 @@ function makeUnifiedFlameMaterial(
       '    float a = rib * smoothstep(0.0, 0.06, h) * (0.46 + heat * 0.54) * mantle;',
       '    a *= smoothstep(1.04, 0.58, h + n * 0.16);',
       '  if (vLayer >= 0.5 && vLayer < 1.5) a *= 0.82 + n * 0.14;',
-      '    gl_FragColor = vec4(fire * vColor, a * 0.95);',
+      '    gl_FragColor = vec4(fire * vColor * uGain, a * 0.95);',
       '    return;',
       '  }',
       '  if (vMode < 1.5) {',
@@ -1984,6 +2001,9 @@ export type PitchVisual = {
   castle: CastleVisual;
   crowd: CrowdVisual;
   dragon: DragonVisual;
+  skyMood: number;
+  setSkyMood: (id: number) => void;
+  setAltitudeFog: (altitudeM: number) => void;
   update: (time: number) => void;
 };
 
@@ -1996,11 +2016,11 @@ export function freezeStaticTree(root: THREE.Object3D): void {
   });
 }
 
-// True when the segment prev→curr passes through a hoop disc (YZ plane at ±HOOP_X).
-export function hoopPass(
+// Which end the segment prev→curr scored through: -1 west, +1 east, 0 none.
+export function hoopPassEnd(
   prev: { x: number; y: number; z: number },
   curr: { x: number; y: number; z: number },
-): boolean {
+): number {
   const r = HOOP_DIAMETER / 2;
   for (const endX of [-HOOP_X, HOOP_X]) {
     if ((prev.x - endX) * (curr.x - endX) > 0) continue;
@@ -2013,10 +2033,18 @@ export function hoopPass(
     for (let i = 0; i < 3; i++) {
       const dy = y - HOOP_HEIGHTS[i]!;
       const dz = z - HOOP_Z[i]!;
-      if (dy * dy + dz * dz < r * r) return true;
+      if (dy * dy + dz * dz < r * r) return endX < 0 ? -1 : 1;
     }
   }
-  return false;
+  return 0;
+}
+
+// True when the segment prev→curr passes through a hoop disc (YZ plane at ±HOOP_X).
+export function hoopPass(
+  prev: { x: number; y: number; z: number },
+  curr: { x: number; y: number; z: number },
+): boolean {
+  return hoopPassEnd(prev, curr) !== 0;
 }
 
 function buildSunbeams(scene: Scene, flameMat: THREE.ShaderMaterial): THREE.InstancedMesh {
@@ -2108,8 +2136,9 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   scene.add(sun);
 
   bakeGoldenHourEnvironment(scene, renderer);
-  void applyHdriSky(scene, renderer);
-  buildCloudLayer(scene);
+  const skyHolder: { mat: THREE.MeshBasicMaterial | null } = { mat: null };
+  void applyHdriSky(scene, renderer, skyHolder);
+  const clouds = buildCloudLayer(scene);
 
   const grassMaps = pbrMaps('grass', 18, false, { albedo: false });
   const fieldMat = new THREE.MeshLambertMaterial({
@@ -2170,7 +2199,11 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
 
   const trimWood = pbrMaps('wood', 2);
   const trimStone = pbrMaps('stone', 3);
-  const trimMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const trimMat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    emissive: 0x3a2208,
+    emissiveIntensity: 0.08,
+  });
   trimMat.color = new THREE.Color(1.18, 1.18, 1.18);
   // One trim draw still: wood and stone maps are chosen per vertex.
   // Luminance of the map keeps the authored piece colour while the
@@ -2222,7 +2255,7 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
       bakeClothGeometry(clothEntries),
       bakeCrowdParts(crowd.mesh, crowd.count),
     ),
-    makeClothMaterial(houseAtlasTexture(), crowd.excitementUniform),
+    makeClothMaterial(houseAtlasTexture(), crowd.excitementUniform, crowd.playFocusUniform),
   );
   clothMesh.frustumCulled = false;
   clothMesh.name = 'HouseCloth';
@@ -2260,13 +2293,53 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   freezeStaticTree(vista.canopy);
   freezeStaticTree(vista.trees);
   freezeStaticTree(castle.group);
+  let skyMood = 0;
+  let moodFogNear = 320;
+  const applyMood = (mood: SkyMood) => {
+    skyMood = mood.id;
+    moodFogNear = mood.fogNear;
+    const fog = scene.fog as THREE.Fog;
+    fog.color.setHex(mood.fog);
+    fog.near = mood.fogNear;
+    fog.far = mood.fogFar;
+    scene.background = new THREE.Color(mood.fog);
+    hemi.color.setHex(mood.hemiSky);
+    hemi.groundColor.setHex(mood.hemiGround);
+    hemi.intensity = mood.hemiIntensity;
+    sun.color.setHex(mood.sun);
+    sun.intensity = mood.sunIntensity;
+    renderer.toneMappingExposure = mood.exposure;
+    const gain = towers.flameMat.uniforms['uGain'];
+    if (gain) gain.value = mood.flameGain;
+    clouds.uCloudAmt.value = mood.cloudAmt;
+    if (skyHolder.mat) skyHolder.mat.color.setHex(mood.skyTint);
+    const trimMat = trimMesh.material as THREE.MeshLambertMaterial;
+    trimMat.emissiveIntensity = 0.15 * mood.windowBoost;
+  };
+  applyMood(skyMoodAt(0));
+
   return {
     field, hoops, stands, towers: { flames: towers.flames }, vista, castle, crowd, dragon,
+    get skyMood() { return skyMood; },
+    setSkyMood(id: number) {
+      applyMood(skyMoodAt(id));
+    },
+    setAltitudeFog(altitudeM: number) {
+      const fog = scene.fog as THREE.Fog | null;
+      if (!fog) return;
+      // Climbing pulls the near haze in so the bowl sits under the rider.
+      const lift = Math.max(0, Math.min(1, (altitudeM - 7) / 14));
+      fog.near = moodFogNear - lift * 90;
+    },
     update(time: number) {
       for (let i = 0; i < timeUniforms.length; i++) timeUniforms[i]!.value = time;
       crowd.update(time);
       dragon.update(time);
       vista.update(time);
+      if (skyHolder.mat) {
+        const mood = skyMoodAt(skyMood);
+        if (skyHolder.mat.color.getHex() !== mood.skyTint) skyHolder.mat.color.setHex(mood.skyTint);
+      }
     },
   };
 }

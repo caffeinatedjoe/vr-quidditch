@@ -174,13 +174,13 @@ function broomParts(): Part[] {
   return parts;
 }
 
-function riderGeometry(): THREE.BufferGeometry {
+export function riderGeometry(): THREE.BufferGeometry {
   return mergeParts([...bodyParts(), ...broomParts()]);
 }
 
 // Air ribbon: tapered strip from the bristle tail streaming back,
 // vertex-colour alpha fade (additive black = invisible at the tail).
-function trailGeometry(): THREE.BufferGeometry {
+export function trailGeometry(): THREE.BufferGeometry {
   const rows = 5;
   const positions: number[] = [];
   const colors: number[] = [];

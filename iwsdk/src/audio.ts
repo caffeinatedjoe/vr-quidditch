@@ -44,6 +44,13 @@ export function createAudio(): {
   stopAmbience: () => void;
   setSpeed: (speedMps: number) => void;
   setCrowdExcitement: (excitement: number) => void;
+  setPlace: (place: {
+    standNear: number;
+    towerNear: number;
+    altitude: number;
+    facingCastle: number;
+    speed: number;
+  }) => void;
   setActive: (active: boolean) => void;
 } {
   let ctx: AudioContext | null = null;
@@ -61,6 +68,16 @@ export function createAudio(): {
   let active = false;
   let lastSpeed = 0;
   let lastExcitement = 0;
+  let torchGain: GainNode | null = null;
+  let clothGain: GainNode | null = null;
+  let airGain: GainNode | null = null;
+  let torchSrc: AudioBufferSourceNode | null = null;
+  let clothSrc: AudioBufferSourceNode | null = null;
+  let airSrc: AudioBufferSourceNode | null = null;
+  let lastStandNear = 0;
+  let lastTowerNear = 0;
+  let lastAltitude = 1.6;
+  let lastFacingCastle = 0;
 
   function ensure(): boolean {
     try {
@@ -102,7 +119,26 @@ export function createAudio(): {
 
   function applyCrowd(): void {
     if (!crowdGain) return;
-    rampGain(crowdGain, crowdMurmurGain(lastExcitement, running()), 0.18);
+    const near = lastStandNear < 0 ? 0 : lastStandNear > 1 ? 1 : lastStandNear;
+    const high = lastAltitude > 16 ? 0.55 : 1;
+    rampGain(crowdGain, crowdMurmurGain(lastExcitement, running()) * (0.7 + near * 0.9) * high, 0.18);
+  }
+
+  function applyPlace(): void {
+    if (!running()) {
+      rampGain(torchGain, 0, 0.12);
+      rampGain(clothGain, 0, 0.12);
+      rampGain(airGain, 0, 0.12);
+      return;
+    }
+    const tower = lastTowerNear < 0 ? 0 : lastTowerNear > 1 ? 1 : lastTowerNear;
+    const stand = lastStandNear < 0 ? 0 : lastStandNear > 1 ? 1 : lastStandNear;
+    const speedK = Math.max(0, Math.min(1, lastSpeed / 14));
+    const alt = Math.max(0, Math.min(1, (lastAltitude - 4) / 16));
+    rampGain(torchGain, tower * tower * 0.07, 0.15);
+    rampGain(clothGain, stand * speedK * 0.045, 0.12);
+    rampGain(airGain, (0.012 + alt * 0.03 + lastFacingCastle * 0.018) * (0.4 + speedK * 0.6), 0.2);
+    applyCrowd();
   }
 
   function startBuzz(): void {
@@ -296,9 +332,36 @@ export function createAudio(): {
       crowdGain.connect(ctx.destination);
       crowdSrc.start();
 
+      const startLayer = (freq: number, q: number) => {
+        const filter = ctx!.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = freq;
+        filter.Q.value = q;
+        const gain = ctx!.createGain();
+        gain.gain.value = 0;
+        const src = ctx!.createBufferSource();
+        src.buffer = noiseBuf;
+        src.loop = true;
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx!.destination);
+        src.start();
+        return { src, gain };
+      };
+      const torch = startLayer(1400, 0.7);
+      torchSrc = torch.src;
+      torchGain = torch.gain;
+      const cloth = startLayer(2200, 1.1);
+      clothSrc = cloth.src;
+      clothGain = cloth.gain;
+      const air = startLayer(420, 0.45);
+      airSrc = air.src;
+      airGain = air.gain;
+
       active = true;
       applyWind();
       applyCrowd();
+      applyPlace();
     } catch {
       windSrc = null;
       crowdSrc = null;
@@ -313,28 +376,49 @@ export function createAudio(): {
     applyCrowd();
     const w = windSrc;
     const c = crowdSrc;
+    const t = torchSrc;
+    const cl = clothSrc;
+    const a = airSrc;
     const wf = windFilter;
     const cf = crowdFilter;
     const wg = windGain;
     const cg = crowdGain;
+    const tg = torchGain;
+    const clg = clothGain;
+    const ag = airGain;
     windSrc = null;
     crowdSrc = null;
+    torchSrc = null;
+    clothSrc = null;
+    airSrc = null;
     windFilter = null;
     crowdFilter = null;
     windGain = null;
     crowdGain = null;
+    torchGain = null;
+    clothGain = null;
+    airGain = null;
     if (!ctx) return;
     try {
       setTimeout(() => {
         try {
           w?.stop();
           c?.stop();
+          t?.stop();
+          cl?.stop();
+          a?.stop();
           w?.disconnect();
           c?.disconnect();
+          t?.disconnect();
+          cl?.disconnect();
+          a?.disconnect();
           wf?.disconnect();
           cf?.disconnect();
           wg?.disconnect();
           cg?.disconnect();
+          tg?.disconnect();
+          clg?.disconnect();
+          ag?.disconnect();
         } catch {
           /* already stopped */
         }
@@ -354,16 +438,32 @@ export function createAudio(): {
     applyCrowd();
   }
 
+  function setPlace(place: {
+    standNear: number;
+    towerNear: number;
+    altitude: number;
+    facingCastle: number;
+    speed: number;
+  }): void {
+    lastStandNear = place.standNear;
+    lastTowerNear = place.towerNear;
+    lastAltitude = place.altitude;
+    lastFacingCastle = place.facingCastle;
+    lastSpeed = place.speed;
+    applyPlace();
+  }
+
   function setActive(on: boolean): void {
     if (on) startAmbience();
     active = on;
     applyWind();
     applyCrowd();
+    applyPlace();
   }
 
   return {
     ensure, startBuzz, stopBuzz, setBuzzPosition, updateListener,
     chime, bludgerCue, bludgerThud,
-    startAmbience, stopAmbience, setSpeed, setCrowdExcitement, setActive,
+    startAmbience, stopAmbience, setSpeed, setCrowdExcitement, setPlace, setActive,
   };
 }

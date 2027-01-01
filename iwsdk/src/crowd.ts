@@ -24,7 +24,9 @@ export type CrowdVisual = {
   mesh: InstancedMesh;
   count: number;
   excitementUniform: { value: number };
+  playFocusUniform: { value: number };
   setExcitement: (v: number) => void;
+  setPlayFocus: (v: number) => void;
   update: (time: number) => void;
 };
 
@@ -162,6 +164,7 @@ export function buildCrowd(): CrowdVisual {
   const geo = spectatorGeometry();
   const uTime = { value: 0 };
   const uExcitement = { value: 0 };
+  const uPlayFocus = { value: 0 };
   const mat = makeCrowdMaterial(uTime, uExcitement);
   const maxCount = STAND_SEGMENTS * STAND_TIERS * SPECTATORS_PER_BENCH;
   const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
@@ -241,8 +244,12 @@ export function buildCrowd(): CrowdVisual {
     mesh,
     count: n,
     excitementUniform: uExcitement,
+    playFocusUniform: uPlayFocus,
     setExcitement(v: number) {
       uExcitement.value = v < 0 ? 0 : v > 1 ? 1 : v;
+    },
+    setPlayFocus(v: number) {
+      uPlayFocus.value = v < -1 ? -1 : v > 1 ? 1 : v;
     },
     update(time: number) {
       uTime.value = time;
