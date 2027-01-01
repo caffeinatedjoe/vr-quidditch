@@ -1154,7 +1154,7 @@ void main() {
   // stroke and the recovery slower. Joints turn distal-first around the
   // rest pivots so the wing stays one spread sail: a readable arc, a cupped
   // drive, and a lagged tip. The downstroke stops beside the body.
-  float ph = uTime * 2.72;
+  float ph = uTime * 3.10;
   float warp = ph - 0.42 * sin(ph);
   float stroke = sin(warp); // +1 wings high, -1 bottom of the downstroke
   float up = max(stroke, 0.0);
@@ -1572,7 +1572,7 @@ export function buildDragon(
     uTime.value = time;
     dragonOrbit(time, pose);
     // Same phase as the vertex shader: the body lifts as the downstroke bottoms out.
-    const beat = time * 2.72;
+    const beat = time * 3.10;
     const warp = beat - 0.42 * Math.sin(beat);
     const stroke = Math.sin(warp);
     const glideRaw = Math.sin(time * 0.17 + 0.35);
