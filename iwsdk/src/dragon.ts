@@ -434,8 +434,8 @@ const C_HORN: [number, number, number] = lin(0x9a8b6c); // pale aged-bone horn
 const C_HORN_DARK: [number, number, number] = lin(0x4e4334); // dark horn base
 const C_SPIKE_BASE: [number, number, number] = lin(0x5c4528); // bronze spike base
 const C_SPIKE_TIP: [number, number, number] = lin(0xc2b084); // pale spike tip
-const C_TEETH: [number, number, number] = lin(0xd9c9a3); // aged ivory fang
-const C_TOOTH_ROOT: [number, number, number] = lin(0x9a8663); // shadowed fang root
+const C_TEETH: [number, number, number] = lin(0xc4b08a); // aged ivory fang
+const C_TOOTH_ROOT: [number, number, number] = lin(0x8a7658); // shadowed fang root
 const C_CLAW: [number, number, number] = lin(0x2e2a24);
 const C_GUM: [number, number, number] = lin(0x38220f); // dark gum line
 const C_MAW: [number, number, number] = lin(0x2a0d06);
@@ -1233,8 +1233,8 @@ void main() {
     float fp = mod(uTime, 11.0);
     float fenv = 0.0;
     if (fp < 1.8) fenv = clamp(fp / 0.3, 0.0, 1.0) * max(0.0, 1.0 - max(fp - 0.35, 0.0) / 1.45);
-    float menace = pow(max(sin(uTime * 0.42 + 1.0), 0.0), 3.0) * 0.12;
-    float jawA = (0.045 + menace + fenv * 0.20) * jawW;
+    float menace = pow(max(sin(uTime * 0.42 + 1.0), 0.0), 3.0) * 0.10;
+    float jawA = (0.02 + menace + fenv * 0.20) * jawW;
     vec3 pHinge = vec3(0.0, 1.03, 5.95);
     transformed = rotX(transformed, pHinge, jawA);
     onormal = rotXN(onormal, jawA);
@@ -1385,17 +1385,16 @@ void main() {
     N = perturbNormal(vWorldPos, N, hgt, bumpScale);
   } else if (isMembrane) {
     // Weathered dark leathery membrane: wrinkle veins along the span.
-    float wrinkle = vnoise(vec3(vUv.x * 2.2, vUv.y * 3.0, 3.7));
-    float vein = smoothstep(0.38, 0.5, abs(fract(vUv.x * 4.2) - 0.5));
-    float rib = smoothstep(0.18, 0.0, abs(fract(vUv.x * 1.05) - 0.5));
-    albedo *= 0.62 + 0.28 * wrinkle;
-    albedo *= 1.0 - vein * 0.42;
-    albedo = mix(albedo, albedo * vec3(1.15, 0.95, 0.72), rib * 0.35);
-    albedo *= 0.90 + 0.14 * fine;
-    albedo = mix(albedo * 0.55, albedo, smoothstep(0.02, 0.18, vUv.y)); // darker leading skin
-    specAmt = 0.10;
-    specPow = 24.0;
-    N = perturbNormal(vWorldPos, N, wrinkle * 0.7 - vein * 0.35 - vUv.y * 0.22, 0.38);
+    float wrinkle = vnoise(vec3(vUv.x * 1.4, vUv.y * 2.4, 3.7));
+    // A few soft veins radiating from the wrist, not span-wide corduroy.
+    float vein = pow(abs(sin(vUv.x * 0.62 + vUv.y * 1.7)), 10.0);
+    albedo *= 0.72 + 0.26 * wrinkle;
+    albedo *= 1.0 - vein * 0.22;
+    albedo *= 0.92 + 0.12 * fine;
+    albedo = mix(albedo * 0.62, albedo, smoothstep(0.02, 0.18, vUv.y)); // darker leading skin
+    specAmt = 0.08;
+    specPow = 22.0;
+    N = perturbNormal(vWorldPos, N, wrinkle * 0.55 - vein * 0.18 - vUv.y * 0.18, 0.28);
   } else if (isBone || isTeeth) {
     float grain = vnoise(vLocalPos * 9.0);
     albedo *= 0.90 + 0.16 * grain;
@@ -1442,9 +1441,9 @@ void main() {
     vec3 viewRay = normalize(vWorldPos - cameraPosition);
     float back = pow(clamp((dot(viewRay, L) - 0.28) / 0.72, 0.0, 1.0), 2.2);
     float glow = back * (0.62 + 0.38 * vnoise(vec3(vUv.x * 1.6, vUv.y * 2.0, 8.1)));
-    float veinDark = smoothstep(0.38, 0.5, abs(fract(vUv.x * 4.2) - 0.5));
-    col += vec3(0.95, 0.42, 0.12) * glow * (0.55 - veinDark * 0.28);
-    col += vec3(0.9, 0.45, 0.14) * wrap * 0.06;
+    float veinDark = pow(abs(sin(vUv.x * 0.62 + vUv.y * 1.7)), 10.0);
+    col += vec3(0.95, 0.42, 0.12) * glow * (0.42 - veinDark * 0.16);
+    col += vec3(0.9, 0.45, 0.14) * wrap * 0.05;
   }
   col += emissive;
 
