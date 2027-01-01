@@ -420,13 +420,11 @@ function moundFrontSpots(kind: 'pine' | 'spruce'): TreeSpot[] {
   return out;
 }
 
-// Pass 4 Layer 1: TWO concentric cyclorama rings merged into ONE
-// BufferGeometry/Mesh (1 mono draw = +2 stereo) sharing the single
-// 2048x512 panoramic atlas. Far ring r=620 (top half of atlas:
-// craggy peaks), mid ring r=380 (bottom half: pine treeline).
-// Feathered alpha bottoms, depthWrite false, ZERO alphaTest — the
-// terrain silhouette and scene fog finish the blend.
-function buildCyclorama(scene: Scene): Mesh {
+// Painted backdrop rings sit just behind the extended terrain (mesh
+// ends at 1120 m). The 3D hills are the ground at the horizon; the
+// rings only add peaks that rise above that skyline, with opaque
+// bases buried behind the far ridge.
+function buildCyclorama(scene: Scene, macro: THREE.Texture | null, backdrop: THREE.Texture): Mesh {
   const SEG = 72;
   const ring = (radius: number, height: number, cy: number, v0: number, v1: number) => {
     const g = new THREE.CylinderGeometry(radius, radius, height, SEG, 1, true);
@@ -435,8 +433,11 @@ function buildCyclorama(scene: Scene): Mesh {
     for (let i = 0; i < uvA.count; i++) uvA.setY(i, v0 + uvA.getY(i) * (v1 - v0));
     return g.index ? g.toNonIndexed() : g;
   };
-  const far = ring(620, 170, 62, 0.5, 1.0);
-  const mid = ring(380, 100, 42, 0.0, 0.5);
+  // Sit just behind the terrain edge so a high camera never sees a
+  // gap of sky or a second ground plane between the ridge and the hills.
+  // Bottoms stay under the ridge saddles.
+  const far = ring(1216, 320, 78, 0.5, 1.0);
+  const mid = ring(1134, 230, 42, 0.0, 0.5);
   const parts = [far, mid];
   let total = 0;
   for (const part of parts) total += (part.attributes.position as THREE.BufferAttribute).count;
@@ -452,13 +453,59 @@ function buildCyclorama(scene: Scene): Mesh {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-    map: cycloramaTexture(),
+  const cycloMat = new THREE.MeshBasicMaterial({
+    map: backdrop,
+    color: new THREE.Color(1, 1, 1),
     transparent: true,
+    // Sky texels keep the hill color at a low alpha so filtering does
+    // not fringe the ridge with black. Discard that sky here.
+    alphaTest: 0.5,
     depthWrite: false,
     side: THREE.BackSide,
-    fog: false,
-  }));
+    fog: true,
+  });
+  // Feet take the same fog as the ridge. Peaks keep a lighter haze,
+  // because full fog at the ring distance washes the skyline out.
+  cycloMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMacro = { value: macro };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCycloWorld;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvCycloWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCycloWorld;\nuniform sampler2D uMacro;')
+      .replace(
+        '#include <map_fragment>',
+        [
+          '#include <map_fragment>',
+          '{',
+          // Continue the ridge ground onto the painted feet. The macro
+          // map already carries the same hillshade as the 3D slope, so
+          // the skyline does not step onto a flat painted band.
+          '  float band = step(0.5, vMapUv.y);',
+          '  float localV = mix(vMapUv.y * 2.0, (vMapUv.y - 0.5) * 2.0, band);',
+          '  float foot = 1.0 - smoothstep(0.16, 0.58, localV);',
+          '  vec2 radial = normalize(vCycloWorld.xz);',
+          '  vec2 mUv = (radial * 860.0 + 1200.0) / 2400.0;',
+          '  vec3 ground = texture2D(uMacro, mUv).rgb;',
+          '  diffuseColor.rgb = mix(diffuseColor.rgb, ground, foot * 0.82);',
+          '}',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <fog_fragment>',
+        [
+          '#ifdef USE_FOG',
+          'float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);',
+          'float band = step(0.5, vMapUv.y);',
+          'float localV = mix(vMapUv.y * 2.0, (vMapUv.y - 0.5) * 2.0, band);',
+          'float foot = 1.0 - smoothstep(0.22, 0.70, localV);',
+          'gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor * mix(0.42, 0.72, foot));',
+          '#endif',
+        ].join('\n'),
+      );
+  };
+  cycloMat.customProgramCacheKey = () => 'quest-cyclo-foot-fog-v4';
+  const mesh = new THREE.Mesh(geo, cycloMat);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   mesh.frustumCulled = false;
@@ -469,14 +516,31 @@ function buildCyclorama(scene: Scene): Mesh {
 }
 
 export function buildVista(scene: Scene, sunDir: THREE.Vector3): VistaVisual {
-  const terrain = buildTerrain(scene, sunDir);
-  const cyclorama = buildCyclorama(scene);
+  const backdrop = cycloramaTexture();
+  const terrain = buildTerrain(scene, sunDir, backdrop);
+  const macro = (terrain.mesh.material as THREE.MeshLambertMaterial).map;
+  const cyclorama = buildCyclorama(scene, macro, backdrop);
   const treeMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
     fog: true,
     side: THREE.DoubleSide,
   });
   treeMat.color = new THREE.Color(1.04, 1.06, 0.98);
+  // Distant conifers sit on the hazed ridge. Match that haze so a dark
+  // tree line does not redraw the seam the terrain just dissolved.
+  treeMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <fog_fragment>',
+      [
+        '#include <fog_fragment>',
+        '#ifdef USE_FOG',
+        'float treeHaze = smoothstep(480.0, 760.0, vFogDepth);',
+        'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.227, 0.322, 0.220), treeHaze * 0.45);',
+        '#endif',
+      ].join('\n'),
+    );
+  };
+  treeMat.customProgramCacheKey = () => 'quest-tree-horizon-haze-v14';
   // Pass 5: ONE instanced draw for all conifers. Spruce spots reuse
   // the pine geometry slimmed/tallened per-instance (at 80 m+ the
   // pine/spruce distinction is silhouette-subtle; density is kept).

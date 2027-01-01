@@ -832,6 +832,9 @@ export class QuidditchSystem extends createSystem({}) {
     };
     const walk = (root: Object3D): void => {
       root.traverse((obj) => {
+        // The horizon atlas has to keep a sharp hill skyline. Mipmaps
+        // smear that edge into a flat shelf behind the terrain.
+        if (obj.name === 'CycloramaRings') return;
         const raw = (obj as Mesh).material;
         if (!raw) return;
         const list = Array.isArray(raw) ? raw : [raw];
