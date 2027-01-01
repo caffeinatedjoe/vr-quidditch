@@ -64,14 +64,48 @@ function smoothstep(a: number, b: number, x: number): number {
 // part of it can reach the facade (outer face r≈83) or poke through
 // the stands: at the wall the rise factor is still ~0.
 const KNOLLS: [number, number, number, number][] = [
-  [-120, -90, 14, 46], [-175, -45, 18, 58], [150, -115, 16, 52],
-  [195, -55, 12, 42], [145, 35, 12, 46], [195, 85, 20, 62],
-  [115, 125, 14, 52], [0, 155, 10, 56], [-65, 145, 15, 52],
-  [-145, 95, 13, 48], [-195, 30, 19, 62], [-155, -25, 12, 46],
-  [-265, -145, 30, 82], [60, -325, 28, 82], [305, -145, 30, 82],
-  [-305, 125, 34, 92], [265, 225, 30, 87], [-245, 265, 28, 82],
-  [45, 305, 24, 82], [-45, -345, 26, 87],
+  [-120, -90, 16, 52], [-175, -45, 20, 64], [150, -115, 18, 58],
+  [195, -55, 14, 48], [145, 35, 14, 52], [195, 85, 22, 68],
+  [115, 125, 16, 58], [0, 155, 12, 62], [-65, 145, 17, 58],
+  [-145, 95, 15, 54], [-195, 30, 21, 68], [-155, -25, 14, 52],
+  [-265, -145, 32, 88], [60, -325, 30, 88], [305, -145, 32, 88],
+  [-305, 125, 36, 98], [265, 225, 32, 92], [-245, 265, 30, 88],
+  [45, 305, 26, 88], [-45, -345, 28, 92],
 ];
+
+// Forested hill swell matching FOREST_MOUNDS. The ground itself is the
+// hill: a broad shoulder and a long toe so the slope eases into the
+// meadow instead of a canopy shell sitting on a flat plane.
+export function forestSwell(x: number, z: number): number {
+  let h = 0;
+  for (const mnd of FOREST_MOUNDS) {
+    const dx = x - mnd.x;
+    const dz = z - mnd.z;
+    const d = Math.hypot(dx, dz);
+    const ang = Math.atan2(dz, dx);
+    const wobble = 1 + 0.16 * Math.sin(ang * 2.0 + mnd.seed) + 0.09 * Math.sin(ang * 5.0 - mnd.seed * 1.3);
+    const reach = mnd.r * 2.7 * wobble;
+    if (d >= reach) continue;
+    const t = d / reach;
+    // Cosine shoulder: full height on the crown, then a long toe that
+    // meets the meadow instead of a steep wall just outside the apron.
+    const shoulder = Math.pow(0.5 + 0.5 * Math.cos(Math.PI * t), 1.05);
+    const ridge = 0.9 + 0.1 * Math.sin(ang * 3.0 + mnd.seed * 0.7);
+    h += mnd.h * shoulder * ridge;
+  }
+  return 22 * Math.tanh(h / 22);
+}
+
+// 0..1 cover of the forested hills. Used so the older knoll
+// embankments do not stack a second mountain under the same slope.
+function forestCover(x: number, z: number): number {
+  let k = 0;
+  for (const mnd of FOREST_MOUNDS) {
+    const d = Math.hypot(x - mnd.x, z - mnd.z);
+    k = Math.max(k, 1 - smoothstep(mnd.r * 0.2, mnd.r * 2.35, d));
+  }
+  return k;
+}
 
 export function terrainHeight(x: number, z: number): number {
   const r = Math.hypot(x, z);
@@ -84,9 +118,12 @@ export function terrainHeight(x: number, z: number): number {
   // Rolling Highlands hills: amplitude now grows FAST — metres of
   // relief within sight of the stands (was ±1.5 m at r=150, the flat
   // pancake), reaching full 30 m+ swells by mid-range.
-  const amp = 5 + 27 * smoothstep(130, 480, r);
-  let h = -0.45 + rise * ((fbm(x * 0.008 + 3.1, z * 0.008) - 0.42) * amp * 1.6 + 2.0 * rise);
-  h += rise * (fbm(x * 0.03 - 7.0, z * 0.03) - 0.5) * 3.4;
+  const amp = 7 + 30 * smoothstep(120, 480, r);
+  let h = -0.45 + rise * ((fbm(x * 0.008 + 3.1, z * 0.008) - 0.42) * amp * 1.7 + 2.6 * rise);
+  h += rise * (fbm(x * 0.03 - 7.0, z * 0.03) - 0.5) * 4.2;
+  // Low meadow rolls just outside the apron so the near ground is
+  // never a billiard-table sheet under the hills.
+  h += rise * (fbm(x * 0.018 + 5.5, z * 0.018 - 2.2) - 0.48) * 3.6 * (1 - smoothstep(220, 420, r));
   // Explicit knolls/embankments framing the stadium on every side.
   let knoll = 0;
   for (const [kx, kz, kh, ks] of KNOLLS) {
@@ -100,7 +137,14 @@ export function terrainHeight(x: number, z: number): number {
   // embankment inside the 12–45 m brief envelope instead of piling
   // into one giant blob where three gaussians coincide.
   knoll = 26 * Math.tanh(knoll / 26);
-  h += rise * knoll;
+  // Forest mounds sit on the same sites as several knolls. Keep the
+  // knoll as a low shoulder and let forestSwell be the hill itself,
+  // otherwise the two stack into a 45 m wall just outside the stands.
+  const cover = forestCover(x, z);
+  h += rise * knoll * (1 - 0.86 * cover);
+  h += rise * forestSwell(x, z);
+  // Fine Highland grain so the near meadow is not a plastic sheet.
+  h += rise * (fbm(x * 0.055 + 2.4, z * 0.055 - 1.8) - 0.5) * 1.7;
   // Far craggy ridge ring.
   const ridge =
     30 * Math.pow(0.5 + 0.5 * Math.sin(a * 5.0 + 0.55), 1.5)
@@ -145,19 +189,19 @@ export const ROAD_CTRL: [number, number][] = [
 export type ForestMound = { x: number; z: number; r: number; h: number; seed: number };
 
 export const FOREST_MOUNDS: ForestMound[] = [
-  { x: -128, z: -98, r: 40, h: 8, seed: 1.7 },
-  { x: -178, z: -52, r: 44, h: 9, seed: 4.2 },
-  { x: 158, z: -108, r: 42, h: 8, seed: 2.9 },
-  { x: 200, z: 80, r: 46, h: 9, seed: 6.1 },
-  { x: -200, z: 36, r: 44, h: 9, seed: 3.3 },
-  { x: -300, z: 118, r: 55, h: 11, seed: 8.4 },
-  { x: 258, z: 218, r: 52, h: 10, seed: 5.5 },
-  { x: -60, z: -300, r: 58, h: 12, seed: 9.2 },
-  { x: 95, z: -315, r: 55, h: 11, seed: 7.7 },
-  { x: -258, z: -138, r: 50, h: 10, seed: 2.3 },
-  { x: 122, z: 118, r: 40, h: 8, seed: 4.8 },
-  { x: -72, z: 140, r: 42, h: 8, seed: 6.9 },
-  { x: 298, z: -150, r: 52, h: 10, seed: 1.1 },
+  { x: -128, z: -98, r: 46, h: 15, seed: 1.7 },
+  { x: -178, z: -52, r: 50, h: 17, seed: 4.2 },
+  { x: 158, z: -108, r: 48, h: 15, seed: 2.9 },
+  { x: 200, z: 80, r: 52, h: 16, seed: 6.1 },
+  { x: -200, z: 36, r: 50, h: 16, seed: 3.3 },
+  { x: -300, z: 118, r: 60, h: 18, seed: 8.4 },
+  { x: 258, z: 218, r: 56, h: 17, seed: 5.5 },
+  { x: -60, z: -300, r: 62, h: 19, seed: 9.2 },
+  { x: 95, z: -315, r: 58, h: 18, seed: 7.7 },
+  { x: -258, z: -138, r: 54, h: 17, seed: 2.3 },
+  { x: 122, z: 118, r: 46, h: 14, seed: 4.8 },
+  { x: -72, z: 140, r: 48, h: 15, seed: 6.9 },
+  { x: 298, z: -150, r: 56, h: 17, seed: 1.1 },
 ];
 
 // Viaduct pier ground positions (same quadratic bezier as castle.ts):
@@ -185,16 +229,16 @@ export function viaductPiers(): { x: number; z: number }[] {
   return out;
 }
 
-// Non-uniform radial tessellation (Pass 2 budget reclaim): rings are
-// ~7–9 m apart beside the stadium where the new close-in relief needs
-// crisp silhouettes, stretching to ~50 m at the fogged horizon where
-// nobody can resolve them. 144 angular segments keep the near-field
-// arc spacing ≈4 m. ≈7.9k tris vs 14.1k for the old uniform 84×84
-// plane — and denser exactly where the eye lands.
-const TERRAIN_ANGULAR = 112;
+// Non-uniform radial tessellation: rings stay close through the
+// forest-hill band (≈8–12 m) so the risen ground itself carries the
+// hill silhouette, then open toward the fogged horizon. 128 angular
+// segments keep mid-field arcs near 7 m without blowing the triangle
+// budget the denser forest dressing has to share.
+const TERRAIN_ANGULAR = 128;
 const TERRAIN_RADII = [
-  30, 55, 78, 86, 93, 101, 110, 121, 133, 147, 163, 181, 201, 223, 247,
-  273, 301, 331, 363, 397, 433, 471, 511, 553, 597, 643, 691, 741,
+  30, 55, 78, 85, 91, 98, 106, 115, 125, 136, 148, 161, 175, 190, 206,
+  223, 241, 260, 281, 303, 327, 353, 381, 412, 446, 484, 526, 572, 622,
+  676, 741,
 ];
 
 function buildTerrainGeometry(): THREE.BufferGeometry {
@@ -265,8 +309,8 @@ const WORLD_SPAN = 1560; // matches buildTerrainGeometry UV mapping
 // noise fields, AO) is bilinearly sampled per pixel; the road is
 // stamped per-pixel from the exact curve for a crisp ~3px ribbon.
 function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
-  const RES = 1024;
-  const GN = 256;
+  const RES = 1280;
+  const GN = 320;
   const cell = WORLD_SPAN / GN;
   const gh = new Float32Array(GN * GN);
   const ggrad = new Float32Array(GN * GN);
@@ -303,7 +347,7 @@ function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
       // canopy mounds, steep-face crevices.
       const r = Math.hypot(x, z);
       let ao = 1;
-      ao *= 1 - 0.42 * Math.exp(-((r - 87) * (r - 87)) / 128);
+      ao *= 1 - 0.22 * Math.exp(-((r - 87) * (r - 87)) / 128);
       const dc = Math.hypot(x - CASTLE_ANCHOR.x, z - CASTLE_ANCHOR.z);
       ao *= 1 - 0.36 * (1 - smoothstep(34, 80, dc));
       for (const p of viaductPiers()) {
@@ -312,9 +356,14 @@ function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
       }
       for (const mnd of FOREST_MOUNDS) {
         const d = Math.hypot(x - mnd.x, z - mnd.z);
-        if (d < mnd.r) ao *= 1 - 0.34 * (1 - smoothstep(mnd.r * 0.35, mnd.r * 0.95, d));
+        if (d < mnd.r * 1.15) ao *= 1 - 0.22 * (1 - smoothstep(mnd.r * 0.3, mnd.r * 1.05, d));
       }
-      ao *= 1 - 0.22 * smoothstep(0.45, 0.9, grad);
+      ao *= 1 - 0.18 * smoothstep(0.45, 1.05, grad);
+      // Soft valley occlusion from neighbouring height so hillsides
+      // shade into the meadow instead of meeting it as a hard cut.
+      const hC = gh[idx]!;
+      const hAvg = 0.25 * (at(gh, i + 1, j) + at(gh, i - 1, j) + at(gh, i, j + 1) + at(gh, i, j - 1));
+      ao *= 1 - 0.16 * smoothstep(0.4, 3.2, hAvg - hC);
       gao[idx] = ao;
     }
   }
@@ -357,11 +406,13 @@ function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
   // Rich multi-biome sRGB palette (carried over from the Pass 3
   // vertex zones, now painted at macro resolution).
   const PAL = {
-    grass: [77, 122, 60], meadow: [104, 154, 79], valley: [55, 82, 58],
-    heather: [118, 71, 107], heatherBrown: [107, 82, 57], bracken: [170, 134, 73],
-    moss: [69, 103, 59], rock: [90, 98, 108], rockLight: [124, 134, 144],
-    warm: [178, 140, 83], pebble: [130, 120, 104], wet: [76, 74, 61],
-    road: [170, 156, 128], track: [118, 104, 84], apron: [88, 82, 64],
+    grass: [92, 118, 64], meadow: [112, 136, 74], valley: [62, 86, 56],
+    heather: [112, 72, 98], heatherBrown: [108, 84, 56], bracken: [154, 122, 68],
+    moss: [58, 86, 50], rock: [96, 98, 102], rockLight: [132, 134, 136],
+    warm: [168, 136, 86], pebble: [128, 118, 100], wet: [70, 72, 58],
+    road: [158, 144, 116], track: [108, 96, 76], apron: [78, 84, 58],
+    forest: [42, 68, 40], forestLitter: [70, 84, 50], hillGrass: [78, 108, 58],
+    dryGrass: [128, 124, 72], peat: [74, 64, 46],
   } as const;
   for (let py = 0; py < RES; py++) {
     const v = 1 - (py + 0.5) / RES;
@@ -379,11 +430,31 @@ function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
       rgb[0] = PAL.grass[0];
       rgb[1] = PAL.grass[1];
       rgb[2] = PAL.grass[2];
-      mix3(PAL.moss, nM);
-      // Vibrant mossy emerald meadow hugging the stadium apron.
-      mix3(PAL.meadow, (1 - smoothstep(95, 175, r)) * smoothstep(84, 100, r) * 0.55);
-      // Dark earth under the bowl (mostly occluded by the stands).
+      mix3(PAL.moss, nM * 0.62);
+      mix3(PAL.hillGrass, smoothstep(6, 20, h) * 0.48);
+      mix3(PAL.dryGrass, smoothstep(0.58, 0.82, nB) * (1 - smoothstep(18, 32, h)) * 0.42);
+      mix3(PAL.peat, smoothstep(0.62, 0.86, nM) * smoothstep(4, 14, h) * 0.28);
+      // Meadow hugging the stadium apron, slightly richer than the pitch.
+      mix3(PAL.meadow, (1 - smoothstep(95, 200, r)) * smoothstep(84, 104, r) * 0.55);
+      // Earth under the bowl (mostly occluded by the stands).
       mix3(PAL.apron, (1 - smoothstep(58, 86, r)) * 0.85);
+      // Forest floor follows the risen hillside and fades into meadow
+      // across the long toe, so the hill and the ground share one palette.
+      let forestK = 0;
+      for (const mnd of FOREST_MOUNDS) {
+        const d = Math.hypot(x - mnd.x, z - mnd.z);
+        forestK = Math.max(forestK, 1 - smoothstep(mnd.r * 0.12, mnd.r * 1.55, d));
+      }
+      if (forestK > 0) {
+        mix3(PAL.forestLitter, forestK * 0.28);
+        mix3(PAL.forest, forestK * forestK * 0.28);
+        mix3(PAL.moss, forestK * 0.16);
+      }
+      // Fine grain so the near meadow is soil, moss and grass, not a flat wash.
+      const grain = (fbm(x * 0.16 + 1.7, z * 0.16 - 4.2) - 0.5) * 22;
+      rgb[0] = Math.max(18, rgb[0] + grain * 0.85);
+      rgb[1] = Math.max(22, rgb[1] + grain);
+      rgb[2] = Math.max(14, rgb[2] + grain * 0.55);
       // Dark emerald valley floors between the hills.
       const valleyK = (1 - smoothstep(0, 11, h)) * smoothstep(95, 170, r);
       if (valleyK > 0) mix3(PAL.valley, valleyK * 0.6);
@@ -394,11 +465,12 @@ function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
         if (nB > 0.6) mix3(PAL.bracken, Math.min(0.58, (nB - 0.6) * 3.0) * moor * (1 - Math.min(1, grad * 1.4)));
         if (nB > 0.72) mix3(PAL.heatherBrown, Math.min(0.3, (nB - 0.72) * 2.4) * moor);
       }
-      // Exposed grey rocky scree on steep slopes (gradient > ~0.35)
-      // and high ridge ground; paler scree on the steepest faces.
-      const rockK = Math.max(smoothstep(0.38, 0.9, grad) * 0.92, smoothstep(24, 44, h) * 0.75);
+      // Rock only on genuinely steep faces and high ridges. The new
+      // grassy hillsides stay grass; the old 0.38 gradient threshold
+      // painted those slopes charcoal.
+      const rockK = Math.max(smoothstep(0.72, 1.2, grad) * 0.62, smoothstep(34, 54, h) * 0.42);
       if (rockK > 0) mix3(PAL.rock, rockK);
-      const screeK = smoothstep(0.75, 1.15, grad) * 0.45;
+      const screeK = smoothstep(1.05, 1.45, grad) * 0.28;
       if (screeK > 0) mix3(PAL.rockLight, screeK);
       // Loch shoreline: mossy pebble band + dark wet margin.
       const ld = Math.hypot((x - LOCH_CENTER.x) / 1.25, z - LOCH_CENTER.y);
@@ -432,8 +504,10 @@ function buildTerrainMacroTexture(sunDir: THREE.Vector3): THREE.Texture {
       // Golden-hour rim on high sun-facing slopes.
       const rimK = ndl * Math.min(1, grad * 1.6) * smoothstep(22, 40, h) * 0.1;
       if (rimK > 0) mix3(PAL.warm, rimK);
-      // Analytical hillshade x baked contact AO.
-      const shade = (0.8 + 0.34 * ndl) * ao;
+      // Analytical hillshade x baked contact AO. Enough baked form
+      // that a hillside reads as ground rolling up, while runtime
+      // Lambert lighting still carries the sun.
+      const shade = (0.74 + 0.34 * ndl) * ao;
       const o = (py * RES + px) * 4;
       data[o] = Math.min(255, rgb[0] * shade);
       data[o + 1] = Math.min(255, rgb[1] * shade);
@@ -541,8 +615,8 @@ function mergeRocksIntoTerrain(geo: THREE.BufferGeometry): THREE.BufferGeometry 
 // above the local ground, never below the loch waterline.
 function buildMist(scene: Scene): Mesh {
   const strips = [
-    { cx: LOCH_CENTER.x, cz: LOCH_CENTER.y, w: 215, d: 125, peak: 0.34, minY: 3.2 },
-    { cx: 26, cz: -118, w: 98, d: 145, peak: 0.25, minY: 2.4 },
+    { cx: LOCH_CENTER.x, cz: LOCH_CENTER.y, w: 200, d: 110, peak: 0.08, minY: 3.2 },
+    { cx: 26, cz: -128, w: 72, d: 90, peak: 0.045, minY: 2.6 },
   ];
   const positions: number[] = [];
   const colors: number[] = [];
@@ -595,31 +669,49 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3): TerrainVisual
   const merged = mergeRocksIntoTerrain(geo);
   // Tiled grass detail normal so close-up ground has real texture
   // under the macro map (matte, low env: no shiny beige blowout).
-  const detailNormal = pbrMaps('grass', 110, false, { albedo: false, roughness: false }).normalMap;
-  const grassRough = pbrMaps('grass', 110, false, { albedo: false }).roughnessMap;
+  // Grass ships normal + roughness only. Close-up colour breakup comes
+  // from the roughness map so the meadow is not a flat macro wash.
+  const grassMaps = pbrMaps('grass', 96, false, { albedo: false });
+  const detailNormal = grassMaps.normalMap;
+  const grassRough = grassMaps.roughnessMap;
   const terrainMat = new THREE.MeshLambertMaterial({
     map: macroTex,
     normalMap: detailNormal,
-    normalScale: new THREE.Vector2(0.72, 0.72),
+    normalScale: new THREE.Vector2(1.15, 1.15),
     vertexColors: true,
   });
-  if (grassRough) {
-    terrainMat.onBeforeCompile = (shader) => {
-      shader.uniforms['uRoughMap'] = { value: grassRough };
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vRoughUv;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRoughUv = uv;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vRoughUv;\nuniform sampler2D uRoughMap;')
-        .replace(
-          '#include <dithering_fragment>',
-          '{ float rough = texture2D(uRoughMap, vRoughUv * 18.0).g; float gloss = 1.0 - rough; gl_FragColor.rgb += vec3(0.92, 0.95, 0.78) * gloss * gloss * 0.05; }\n#include <dithering_fragment>',
-        );
-    };
-    terrainMat.customProgramCacheKey = () => 'quest-terrain-sheen';
-  }
-  // Pass 5: Lambert (was Standard); 1.12x offsets the lost IBL term.
-  terrainMat.color = new THREE.Color(1.12, 1.12, 1.12);
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms['uRoughMap'] = { value: grassRough ?? macroTex };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vDetailUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvDetailUv = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec2 vDetailUv;\nuniform sampler2D uRoughMap;',
+      )
+      .replace(
+        '#include <map_fragment>',
+        [
+          '#include <map_fragment>',
+          '{',
+          '  vec2 gUv = vDetailUv * 128.0;',
+          '  float blade = texture2D(uRoughMap, gUv).g;',
+          '  float grit = texture2D(uRoughMap, gUv * 2.35 + vec2(0.17, 0.41)).g;',
+          '  float turf = blade * 0.62 + grit * 0.38;',
+          '  if (blade + grit < 0.02) turf = 0.55;',
+          '  diffuseColor.rgb *= mix(vec3(0.78, 0.84, 0.70), vec3(1.16, 1.12, 0.92), turf);',
+          '}',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        '{ float rough = texture2D(uRoughMap, vDetailUv * 128.0).g; float gloss = 1.0 - rough; gl_FragColor.rgb += vec3(0.90, 0.94, 0.74) * gloss * gloss * 0.03; }\n#include <dithering_fragment>',
+      );
+  };
+  terrainMat.customProgramCacheKey = () => 'quest-terrain-detail-v4';
+  // Keep the meadow olive under the golden-hour sun instead of bleaching lime.
+  terrainMat.color = new THREE.Color(1.02, 1.04, 0.96);
   const mesh = new THREE.Mesh(merged, terrainMat);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
@@ -633,14 +725,14 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3): TerrainVisual
   const water = new THREE.Mesh(
     new THREE.CircleGeometry(72, 40),
     new THREE.MeshStandardMaterial({
-      color: 0x2e4448,
-      roughness: 0.13,
-      metalness: 0.05,
+      color: 0x2a4a52,
+      roughness: 0.18,
+      metalness: 0.04,
       normalMap: waterNormal,
-      normalScale: new THREE.Vector2(0.3, 0.3),
-      envMapIntensity: 0.9,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      envMapIntensity: 0.72,
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.94,
     }),
   );
   water.rotation.x = -Math.PI / 2;

@@ -1,13 +1,13 @@
-// vista.ts — Highlands dressing on the continuous terrain (Pass 4):
-// two merged 2.5D cyclorama rings (1 draw), continuous Forbidden
-// Forest canopy mounds (1 merged draw) and wide full-bodied hero
-// conifers (2 instanced draws), all seated on terrainHeight.
+// vista.ts — Highlands dressing on the continuous terrain:
+// two merged 2.5D cyclorama rings and one merged conifer mesh,
+// all seated on terrainHeight. Forest cover is the trees on the
+// risen hillside.
 
 import * as THREE from '@iwsdk/core';
 import type { Scene, Mesh, InstancedMesh } from '@iwsdk/core';
 import { buildTerrain, terrainHeight, FOREST_MOUNDS, ROAD_CTRL, LOCH_CENTER } from './terrain.js';
 import type { TerrainVisual } from './terrain.js';
-import { cycloramaTexture, canopyTexture } from './textures.js';
+import { cycloramaTexture } from './textures.js';
 
 export const CASTLE_ANCHOR = new THREE.Vector3(48, 0, -178);
 export const VISTA_APRON_RADIUS = 88;
@@ -21,11 +21,6 @@ export type VistaVisual = {
   trees: Mesh;
   update: (time: number) => void;
 };
-
-function sstep01(t: number): number {
-  const c = Math.max(0, Math.min(1, t));
-  return c * c * (3 - 2 * c);
-}
 
 function hash01(i: number): number {
   const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
@@ -59,6 +54,7 @@ function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const nor = new Float32Array(total * 3);
   const uv = new Float32Array(total * 2);
   const col = new Float32Array(total * 3);
+  const mapMix = new Float32Array(total);
   let off = 0;
   for (const p of flat) {
     const n = (p.attributes.position as THREE.BufferAttribute).count;
@@ -69,6 +65,16 @@ function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     if (u) uv.set(u.array as Float32Array, off * 2);
     const c = p.attributes.color as THREE.BufferAttribute | undefined;
     if (c) col.set(c.array as Float32Array, off * 3);
+    else {
+      for (let i = 0; i < n; i++) {
+        col[(off + i) * 3] = 1;
+        col[(off + i) * 3 + 1] = 1;
+        col[(off + i) * 3 + 2] = 1;
+      }
+    }
+    const m = p.attributes.aMap as THREE.BufferAttribute | undefined;
+    if (m) mapMix.set(m.array as Float32Array, off);
+    else mapMix.fill(1, off, off + n);
     off += n;
   }
   const out = new THREE.BufferGeometry();
@@ -76,6 +82,7 @@ function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.setAttribute('aMap', new THREE.BufferAttribute(mapMix, 1));
   return out;
 }
 
@@ -116,7 +123,7 @@ function boughCone(
   // Hand-built apex fan (8 tris): ConeGeometry's torso emits a
   // degenerate duplicate tri per segment at the apex — at ~230
   // instanced trees that wasted ~18k tris in the Pass 4 perf run.
-  const SEG = 5;
+  const SEG = 6;
   const fanPos: number[] = [0, h / 2, 0];
   const fanUv: number[] = [0.5, 1];
   const fanIdx: number[] = [];
@@ -140,7 +147,7 @@ function boughCone(
   g.rotateZ(tiltZ);
   g.translate(ox, y, oz);
   g.computeVertexNormals();
-  return tintGeo(g, hex, 0.34);
+  return tintGeo(g, hex, 0.48);
 }
 
 // Drooping side bough: small cone whose apex points outward-down
@@ -183,19 +190,19 @@ function makePineGeo(): THREE.BufferGeometry {
   parts.push(tintGeo(xform(new THREE.CylinderGeometry(0.26, 0.44, 3.0, 6, 1, true), 0, 1.0, 0, 0, 0, 0, 1, 1, 1), 0x54381e, 0.18));
   // [radius, height, centreY, colour, seed, ox, oz, tiltX, tiltZ]
   const tiers: [number, number, number, number, number, number, number, number, number][] = [
-    [2.7, 2.6, 2.9, 0x26452f, 1.3, 0.12, -0.07, 0.05, -0.04],
-    [2.15, 2.3, 4.05, 0x2d4e36, 4.1, -0.14, 0.10, -0.06, 0.07],
-    [1.6, 2.0, 5.05, 0x355843, 7.7, 0.08, 0.12, 0.08, 0.03],
-    [1.05, 1.7, 5.95, 0x3f654c, 11.2, -0.05, -0.09, -0.04, -0.06],
-    [0.55, 1.4, 6.75, 0x487052, 15.9, 0.03, -0.04, 0.03, 0.02],
+    [2.7, 2.6, 2.9, 0x2f5538, 1.3, 0.12, -0.07, 0.05, -0.04],
+    [2.15, 2.3, 4.05, 0x3a6442, 4.1, -0.14, 0.10, -0.06, 0.07],
+    [1.6, 2.0, 5.05, 0x46744c, 7.7, 0.08, 0.12, 0.08, 0.03],
+    [1.05, 1.7, 5.95, 0x548456, 11.2, -0.05, -0.09, -0.04, -0.06],
+    [0.55, 1.4, 6.75, 0x649466, 15.9, 0.03, -0.04, 0.03, 0.02],
   ];
   for (const [rad, h, y, hex, seed, ox, oz, tx, tz] of tiers) {
     parts.push(boughCone(rad, h, y, seed, ox, oz, tx, tz, hex));
   }
   // Drooping side boughs at the two lowest tiers.
-  parts.push(sideBough(0.95, 1.6, 0.6, 2.2, 0x2d4e36));
-  parts.push(sideBough(0.9, 1.5, 2.8, 2.4, 0x26452f));
-  parts.push(sideBough(0.7, 1.3, 4.4, 3.4, 0x355843));
+  parts.push(sideBough(0.95, 1.6, 0.6, 2.2, 0x3a6442));
+  parts.push(sideBough(0.9, 1.5, 2.8, 2.4, 0x2f5538));
+  parts.push(sideBough(0.7, 1.3, 4.4, 3.4, 0x46744c));
   return mergeParts(parts);
 }
 
@@ -206,25 +213,25 @@ function makeSpruceGeo(): THREE.BufferGeometry {
   // conical silhouette matching the canopy mounds behind them.
   parts.push(tintGeo(xform(new THREE.CylinderGeometry(0.2, 0.36, 3.4, 6, 1, true), 0, 1.2, 0, 0, 0, 0, 1, 1, 1), 0x46301a, 0.18));
   const tiers: [number, number, number, number, number, number, number, number, number][] = [
-    [1.7, 2.4, 3.05, 0x213e2c, 2.2, 0.09, 0.06, 0.04, 0.05],
-    [1.42, 2.2, 4.2, 0x284834, 5.9, -0.08, -0.11, -0.05, -0.04],
-    [1.12, 2.0, 5.25, 0x305338, 9.4, 0.11, -0.05, 0.06, -0.07],
-    [0.82, 1.8, 6.2, 0x3a5f42, 13.1, -0.06, 0.08, -0.03, 0.04],
-    [0.52, 1.55, 7.05, 0x436b4c, 17.6, 0.04, -0.04, 0.05, 0.02],
-    [0.26, 1.3, 7.85, 0x4d7857, 21.3, -0.02, 0.02, -0.02, -0.03],
+    [1.7, 2.4, 3.05, 0x2a4c36, 2.2, 0.09, 0.06, 0.04, 0.05],
+    [1.42, 2.2, 4.2, 0x345c40, 5.9, -0.08, -0.11, -0.05, -0.04],
+    [1.12, 2.0, 5.25, 0x3e6c48, 9.4, 0.11, -0.05, 0.06, -0.07],
+    [0.82, 1.8, 6.2, 0x4a7a52, 13.1, -0.06, 0.08, -0.03, 0.04],
+    [0.52, 1.55, 7.05, 0x56885c, 17.6, 0.04, -0.04, 0.05, 0.02],
+    [0.26, 1.3, 7.85, 0x649868, 21.3, -0.02, 0.02, -0.02, -0.03],
   ];
   for (const [rad, h, y, hex, seed, ox, oz, tx, tz] of tiers) {
     parts.push(boughCone(rad, h, y, seed, ox, oz, tx, tz, hex));
   }
-  parts.push(sideBough(0.75, 1.4, 1.4, 2.7, 0x284834));
-  parts.push(sideBough(0.68, 1.3, 3.9, 3.3, 0x305338));
-  parts.push(sideBough(0.6, 1.2, 5.9, 4.0, 0x284834));
+  parts.push(sideBough(0.75, 1.4, 1.4, 2.7, 0x345c40));
+  parts.push(sideBough(0.68, 1.3, 3.9, 3.3, 0x3e6c48));
+  parts.push(sideBough(0.6, 1.2, 5.9, 4.0, 0x345c40));
   return mergeParts(parts);
 }
 
 const TREE_TINTS: Record<'pine' | 'spruce', number[]> = {
-  pine: [0xe8f0d8, 0xd8e8c8, 0xc8dcbc, 0xefe4c8, 0xc2d8b2, 0xd4c898, 0xb7c89a, 0xeadcb4],
-  spruce: [0xdcead2, 0xc8dcc4, 0xe4ecd4, 0xd0dec6, 0xbcd2b2, 0xc4d0a8, 0xd8d2b0, 0xb4c8a4],
+  pine: [0xe7f0dc, 0xdce8d0, 0xd0e0c4, 0xe8e2c8, 0xc8d8bc, 0xe0d8bc, 0xc2d4b4, 0xe4dcc4],
+  spruce: [0xdce8d4, 0xd2e0cc, 0xe4eed8, 0xd6e2d0, 0xc8d8c4, 0xd4dcc4, 0xdce0c8, 0xc6d6c0],
 };
 
 type TreeSpot = {
@@ -399,14 +406,15 @@ function moundFrontSpots(kind: 'pine' | 'spruce'): TreeSpot[] {
   const wantPine = kind === 'pine';
   FOREST_MOUNDS.forEach((mnd, mi) => {
     if ((mi % 2 === 0) !== wantPine) return;
-    const toward = Math.atan2(-mnd.z, -mnd.x); // stadium-facing rim
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < 5; k++) {
       const seedIdx = mi * 17 + k * 5 + (wantPine ? 900 : 1200);
-      const ang = toward + (hash01(seedIdx * 1.3) - 0.5) * 2.4;
-      const rr = mnd.r * (0.68 + hash01(seedIdx * 2.1) * 0.3);
+      const ang = hash01(seedIdx * 1.3) * Math.PI * 2;
+      const rr = mnd.r * (0.16 + hash01(seedIdx * 2.1) * 0.92);
       const x = mnd.x + Math.cos(ang) * rr;
       const z = mnd.z + Math.sin(ang) * rr;
-      out.push(makeSpot(kind, x, z, 1.5 + hash01(seedIdx * 3.3) * 1.1, seedIdx));
+      if (Math.hypot(x - CASTLE_ANCHOR.x, z - CASTLE_ANCHOR.z) < 34) continue;
+      if (Math.hypot(x, z) < 96) continue;
+      out.push(makeSpot(kind, x, z, 1.25 + hash01(seedIdx * 3.3) * 1.35, seedIdx));
     }
   });
   return out;
@@ -460,92 +468,15 @@ function buildCyclorama(scene: Scene): Mesh {
   return mesh;
 }
 
-// Pass 4 Layer 3: continuous Forbidden Forest canopy mounds — 13
-// lush undulating multi-lobed masses blanketing the flanking
-// hillsides, merged into ONE draw. Each mound is a radial dome grid
-// (18 sectors x 8 rings) displaced by a cratered profile plus three
-// sub-lobe gaussians, seated into terrainHeight with the rim sunk
-// below grade (no alphaTest needed to hide edges). Planar world UVs
-// tile the procedural conifer-canopy texture every ~26 m; vertex
-// colours bake vertical AO (dark shadowed skirt → sunlit crest).
-function buildCanopyMounds(scene: Scene): Mesh {
-  const SECTORS = 12;
-  const RINGS = 6;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  for (const mnd of FOREST_MOUNDS) {
-    const base = positions.length / 3;
-    const lobes = [0, 1, 2].map((k) => ({
-      dx: (hash01(mnd.seed * 7 + k * 3.1) - 0.5) * mnd.r * 0.9,
-      dz: (hash01(mnd.seed * 13 + k * 5.7) - 0.5) * mnd.r * 0.9,
-      s: mnd.r * (0.32 + hash01(mnd.seed + k * 9.3) * 0.25),
-      h: mnd.h * (0.55 + hash01(mnd.seed * 3 + k * 4.4) * 0.45),
-    }));
-    for (let ri = 0; ri <= RINGS; ri++) {
-      const t = Math.max(ri / RINGS, 0.001);
-      for (let si = 0; si < SECTORS; si++) {
-        const th = (si / SECTORS) * Math.PI * 2;
-        const rr = t * mnd.r * (1 + 0.05 * t * Math.sin(th * 9 + mnd.seed * 2));
-        const x = mnd.x + Math.cos(th) * rr;
-        const z = mnd.z + Math.sin(th) * rr;
-        let dome = Math.pow(Math.max(0, Math.cos(t * Math.PI * 0.5)), 1.25);
-        dome *= 0.72 + 0.28 * Math.sin(th * 3 + mnd.seed + t * 5) * Math.sin(th * 5 - mnd.seed * 1.7);
-        // Craggy canopy breakup so the mass never reads as a smooth
-        // bald dome at distance (Pass 4 QA fix from sun-cal1 shot).
-        dome *= 1 + 0.17 * Math.sin(th * 7 + mnd.seed * 3 + t * 9) * Math.sin(th * 3 - mnd.seed);
-        let hgt = mnd.h * dome;
-        for (const lb of lobes) {
-          const ddx = x - (mnd.x + lb.dx);
-          const ddz = z - (mnd.z + lb.dz);
-          hgt += lb.h * Math.exp(-(ddx * ddx + ddz * ddz) / (2 * lb.s * lb.s)) * (1 - t * t);
-        }
-        const sink = 2.4 * sstep01((t - 0.72) / 0.28) + 0.7;
-        const y = terrainHeight(x, z) + hgt - sink;
-        positions.push(x, y, z);
-        uvs.push(x / 26, z / 26);
-        const ao = Math.max(0.42, Math.min(1.05, 0.52 + (hgt / Math.max(1, mnd.h)) * 0.55));
-        colors.push(ao * 1.03, ao, ao * 0.94);
-      }
-    }
-    for (let ri = 0; ri < RINGS; ri++) {
-      for (let si = 0; si < SECTORS; si++) {
-        const sn = (si + 1) % SECTORS;
-        const a = base + ri * SECTORS + si;
-        const b = base + ri * SECTORS + sn;
-        const c = base + (ri + 1) * SECTORS + sn;
-        const d = base + (ri + 1) * SECTORS + si;
-        indices.push(a, b, d, b, c, d);
-      }
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
-  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  const canopyMat = new THREE.MeshLambertMaterial({
-    map: canopyTexture(),
-    vertexColors: true,
-  });
-  canopyMat.color = new THREE.Color(1.08, 1.08, 1.08);
-  const mesh = new THREE.Mesh(geo, canopyMat);
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  mesh.frustumCulled = false;
-  mesh.name = 'ForestCanopy';
-  scene.add(mesh);
-  return mesh;
-}
-
 export function buildVista(scene: Scene, sunDir: THREE.Vector3): VistaVisual {
   const terrain = buildTerrain(scene, sunDir);
   const cyclorama = buildCyclorama(scene);
-  const canopy = buildCanopyMounds(scene);
-  const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  treeMat.color = new THREE.Color(1.08, 1.08, 1.08);
+  const treeMat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    fog: true,
+    side: THREE.DoubleSide,
+  });
+  treeMat.color = new THREE.Color(1.04, 1.06, 0.98);
   // Pass 5: ONE instanced draw for all conifers. Spruce spots reuse
   // the pine geometry slimmed/tallened per-instance (at 80 m+ the
   // pine/spruce distinction is silhouette-subtle; density is kept).
@@ -557,10 +488,9 @@ export function buildVista(scene: Scene, sunDir: THREE.Vector3): VistaVisual {
   ].map((sp) => ({ ...sp, slimX: 0.72, slimY: 1.18 }));
   const pineGeo = makePineGeo();
   const trees = plantTrees(pineGeo, treeMat, [...pineSpots, ...spruceSpots]);
-  // Pass 5: bake every conifer instance into the canopy mesh (one
-  // draw, one Lambert program). Instance tints fold into vertex
-  // colours boosted x3 to offset the canopy map multiply.
-  const treeParts: THREE.BufferGeometry[] = [canopy.geometry as THREE.BufferGeometry];
+  // Bake every conifer into one mesh. Forest cover is the trees on
+  // the risen hillside, not a separate canopy shell laid over it.
+  const treeParts: THREE.BufferGeometry[] = [];
   const tmpM = new THREE.Matrix4();
   const instCol = trees.instanceColor;
   for (let i = 0; i < trees.count; i++) {
@@ -569,9 +499,9 @@ export function buildVista(scene: Scene, sunDir: THREE.Vector3): VistaVisual {
     g.applyMatrix4(tmpM);
     const ca = g.attributes.color as THREE.BufferAttribute;
     const arr = ca.array as Float32Array;
-    const cr = (instCol ? instCol.getX(i) : 1) * 3;
-    const cg = (instCol ? instCol.getY(i) : 1) * 3;
-    const cb = (instCol ? instCol.getZ(i) : 1) * 3;
+    const cr = instCol ? instCol.getX(i) : 1;
+    const cg = instCol ? instCol.getY(i) : 1;
+    const cb = instCol ? instCol.getZ(i) : 1;
     for (let v = 0; v < arr.length; v += 3) {
       arr[v] = arr[v]! * cr;
       arr[v + 1] = arr[v + 1]! * cg;
@@ -579,12 +509,11 @@ export function buildVista(scene: Scene, sunDir: THREE.Vector3): VistaVisual {
     }
     treeParts.push(g);
   }
-  const mergedTrees = new THREE.Mesh(mergeParts(treeParts), canopy.material as THREE.Material);
+  const mergedTrees = new THREE.Mesh(mergeParts(treeParts), treeMat);
   mergedTrees.castShadow = false;
   mergedTrees.receiveShadow = false;
   mergedTrees.frustumCulled = false;
   mergedTrees.name = 'ForestCanopy';
-  scene.remove(canopy);
   scene.remove(trees);
   scene.add(mergedTrees);
   return {
