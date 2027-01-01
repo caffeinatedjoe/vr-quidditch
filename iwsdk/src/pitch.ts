@@ -464,7 +464,8 @@ function makeFlagGeometry(
 
 // Pass 5 shared collectors: stands + towers bake their static parts
 // into these lists; buildPitch merges them into single draws.
-type TrimEntry = { matrix: THREE.Matrix4; r: number; g: number; b: number; ao: boolean };
+// surf: 0 wood grain, 1 stone grain, 2 flat colour (recesses, metal, lanterns).
+type TrimEntry = { matrix: THREE.Matrix4; r: number; g: number; b: number; ao: boolean; surf: number };
 type ClothEntry = { geo: THREE.BufferGeometry; matrix: THREE.Matrix4; house: number; amp: number };
 
 function lambertMaps(p: PbrMaps): { map?: THREE.Texture; normalMap?: THREE.Texture } {
@@ -528,6 +529,8 @@ function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const nor = new Float32Array(total * 3);
   const uv = new Float32Array(total * 2);
   const col = new Float32Array(total * 3);
+  const surf = new Float32Array(total);
+  let hasSurf = false;
   let off = 0;
   for (const g of expanded) {
     const n = (g.attributes.position as THREE.BufferAttribute).count;
@@ -539,6 +542,13 @@ function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     const ca = g.attributes.color as THREE.BufferAttribute | undefined;
     if (ca) col.set(ca.array as Float32Array, off * 3);
     else col.fill(1, off * 3, (off + n) * 3);
+    const sa = g.attributes.aSurf as THREE.BufferAttribute | undefined;
+    if (sa) {
+      surf.set(sa.array as Float32Array, off);
+      hasSurf = true;
+    } else {
+      surf.fill(2, off, off + n);
+    }
     off += n;
   }
   const out = new THREE.BufferGeometry();
@@ -546,6 +556,7 @@ function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (hasSurf) out.setAttribute('aSurf', new THREE.BufferAttribute(surf, 1));
   return out;
 }
 
@@ -819,7 +830,45 @@ function mergeClothCrowd(clothGeo: THREE.BufferGeometry, crowdParts: THREE.Buffe
   return out;
 }
 
-function bakeTrimGeometry(entries: TrimEntry[]): THREE.BufferGeometry {
+function setSurf(geo: THREE.BufferGeometry, surf: number): void {
+  const n = (geo.attributes.position as THREE.BufferAttribute).count;
+  const arr = new Float32Array(n);
+  arr.fill(surf);
+  geo.setAttribute('aSurf', new THREE.BufferAttribute(arr, 1));
+}
+
+// Metre-scale UVs from world position so grain stays even after boxes
+// are stretched. One tile is about 1.7 m.
+function paintWorldUVs(geo: THREE.BufferGeometry, metersPerTile = 1.7): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const nor = geo.attributes.normal as THREE.BufferAttribute;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const nx = Math.abs(nor.getX(i));
+    const ny = Math.abs(nor.getY(i));
+    const nz = Math.abs(nor.getZ(i));
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    let u: number;
+    let v: number;
+    if (ny >= nx && ny >= nz) {
+      u = x;
+      v = z;
+    } else if (nx >= nz) {
+      u = z;
+      v = y;
+    } else {
+      u = x;
+      v = y;
+    }
+    uv[i * 2] = u / metersPerTile;
+    uv[i * 2 + 1] = v / metersPerTile;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+function bakeTrimGeometry(entries: TrimEntry[], extras: THREE.BufferGeometry[] = []): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const base = new THREE.BoxGeometry(1, 1, 1);
   for (const e of entries) {
@@ -829,9 +878,100 @@ function bakeTrimGeometry(entries: TrimEntry[]): THREE.BufferGeometry {
     if (e.ao) multiplyColors(g, c);
     else setConstantColor(g, c);
     g.applyMatrix4(e.matrix);
+    paintWorldUVs(g);
+    setSurf(g, e.surf);
     parts.push(g);
   }
+  for (const extra of extras) parts.push(extra);
   return mergeGeometries(parts);
+}
+
+// Semicircular stone ring in the stand's local frame: X along the
+// facade, Y up, +Z toward the pitch. Six segments keep the curve
+// readable and cost fewer triangles than the old box voussoirs.
+function makeArchRingGeometry(
+  innerR: number,
+  outerR: number,
+  depth: number,
+  segments: number,
+  springY: number,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const z0 = -depth * 0.5;
+  const z1 = depth * 0.5;
+  const pushQuad = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    dx: number, dy: number, dz: number,
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz);
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+  };
+  for (let i = 0; i < segments; i++) {
+    const a0 = (i / segments) * Math.PI;
+    const a1 = ((i + 1) / segments) * Math.PI;
+    // Crown stones sit a little proud so the ring reads as keyed masonry.
+    const crown = Math.sin((a0 + a1) * 0.5);
+    const oR = outerR + crown * crown * 0.16;
+    const i0x = Math.cos(a0) * innerR;
+    const i0y = springY + Math.sin(a0) * innerR;
+    const i1x = Math.cos(a1) * innerR;
+    const i1y = springY + Math.sin(a1) * innerR;
+    const o0x = Math.cos(a0) * oR;
+    const o0y = springY + Math.sin(a0) * oR;
+    const o1x = Math.cos(a1) * oR;
+    const o1y = springY + Math.sin(a1) * oR;
+    // Pitch face, stand face, soffit, outer rim.
+    pushQuad(i0x, i0y, z1, o0x, o0y, z1, o1x, o1y, z1, i1x, i1y, z1);
+    pushQuad(i1x, i1y, z0, o1x, o1y, z0, o0x, o0y, z0, i0x, i0y, z0);
+    pushQuad(i0x, i0y, z0, i1x, i1y, z0, i1x, i1y, z1, i0x, i0y, z1);
+    pushQuad(o1x, o1y, z0, o0x, o0y, z0, o0x, o0y, z1, o1x, o1y, z1);
+  }
+  // Springing faces close the ring onto the pier imposts.
+  const cap = (ang: number) => {
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    pushQuad(
+      c * innerR, springY + s * innerR, z0,
+      c * outerR, springY + s * outerR, z0,
+      c * outerR, springY + s * outerR, z1,
+      c * innerR, springY + s * innerR, z1,
+    );
+  };
+  cap(0);
+  cap(Math.PI);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Dark passage filling the doorway and the semicircle under the ring.
+function makeArchRecessGeometry(halfW: number, springY: number, segments: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const z = 0;
+  const pushTri = (
+    ax: number, ay: number, bx: number, by: number, cx: number, cy: number,
+  ) => {
+    // Front and back, so the passage stays dark from the pitch and from inside the gate.
+    positions.push(ax, ay, z, bx, by, z, cx, cy, z);
+    positions.push(ax, ay, z - 0.04, cx, cy, z - 0.04, bx, by, z - 0.04);
+  };
+  // Doorway rectangle, then a fan for the arch head. Wound toward +Z.
+  pushTri(-halfW, 0.02, halfW, 0.02, halfW, springY);
+  pushTri(-halfW, 0.02, halfW, springY, -halfW, springY);
+  for (let i = 0; i < segments; i++) {
+    const a0 = (i / segments) * Math.PI;
+    const a1 = ((i + 1) / segments) * Math.PI;
+    pushTri(0, springY, Math.cos(a0) * halfW, springY + Math.sin(a0) * halfW, Math.cos(a1) * halfW, springY + Math.sin(a1) * halfW);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function bakeVertexAO(geo: THREE.BufferGeometry, mode: 'box' | 'apron'): void {
@@ -1129,6 +1269,7 @@ function buildStands(
   scene: Scene,
   stoneParts: THREE.BufferGeometry[],
   trimEntries: TrimEntry[],
+  trimExtras: THREE.BufferGeometry[],
   clothEntries: ClothEntry[],
 ): { blocks: Mesh } {
   const segments = STAND_SEGMENTS;
@@ -1167,7 +1308,7 @@ function buildStands(
   const putTrim = (
     x: number, y: number, z: number, yaw: number,
     sx: number, sy: number, sz: number, hex: number,
-    rx = 0, rz = 0,
+    rx = 0, rz = 0, surf = 0,
   ) => {
     e.set(0, yaw, 0);
     q.setFromEuler(e);
@@ -1183,15 +1324,25 @@ function buildStands(
     s.set(sx, sy, sz);
     m.compose(p, q, s);
     col.setHex(hex);
-    trimEntries.push({ matrix: m.clone(), r: col.r, g: col.g, b: col.b, ao: true });
+    trimEntries.push({ matrix: m.clone(), r: col.r, g: col.g, b: col.b, ao: true, surf });
   };
+  const archRing = makeArchRingGeometry(1.5, 2.08, 0.98, 6, 0);
+  const archRecess = makeArchRecessGeometry(1.54, 5.02, 6);
   for (let i = 0; i < segments; i++) {
     const a = (i / segments) * Math.PI * 2;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     const yaw = Math.atan2(-(PITCH_WIDTH / 2) * ca, -(PITCH_LENGTH / 2) * sa);
-    const tx = -sa;
-    const tz = ca;
+    // Local +X follows the stand box, which is yawed to the ellipse.
+    // The old circle tangent drifted up to ~27° off that frame on the
+    // diagonal gates, so arch stones and benches missed the tier faces.
+    e.set(0, yaw, 0);
+    q.setFromEuler(e);
+    const tx = Math.cos(yaw);
+    const tz = -Math.sin(yaw);
+    const ix = Math.sin(yaw);
+    const iz = Math.cos(yaw);
+    const gate = i % 6 === 0;
     for (let t = 0; t < tiers; t++) {
       const f = 1.16 + t * 0.055;
       const cx = ca * (PITCH_LENGTH / 2) * f;
@@ -1213,13 +1364,21 @@ function buildStands(
         setConstantColor(pg, WHITE);
         stoneParts.push(pg);
       }
-      const hl = Math.hypot(cx, cz) || 1;
-      const ix = -cx / hl;
-      const iz = -cz / hl;
       const topY = cy + 0.75;
       // Bench seat + backrest on the pitch-facing top edge of the tier.
-      putTrim(cx + ix * 0.85, topY + 0.08, cz + iz * 0.85, yaw, 7.7, 0.14, 0.55, 0x8a683f);
-      putTrim(cx + ix * 1.18, topY + 0.38, cz + iz * 1.18, yaw, 7.7, 0.55, 0.1, 0x75552f);
+      // Gate segments break the lower rows so the doorway stays an aisle.
+      if (gate && t <= 1) {
+        const gap = 5.35;
+        const sideLen = (7.7 - gap) * 0.5;
+        const sideOff = gap * 0.5 + sideLen * 0.5;
+        for (const sideSign of [-1, 1]) {
+          putTrim(cx + ix * 0.85 + tx * sideOff * sideSign, topY + 0.08, cz + iz * 0.85 + tz * sideOff * sideSign, yaw, sideLen, 0.14, 0.55, 0x8a683f);
+          putTrim(cx + ix * 1.18 + tx * sideOff * sideSign, topY + 0.38, cz + iz * 1.18 + tz * sideOff * sideSign, yaw, sideLen, 0.55, 0.1, 0x75552f);
+        }
+      } else {
+        putTrim(cx + ix * 0.85, topY + 0.08, cz + iz * 0.85, yaw, 7.7, 0.14, 0.55, 0x8a683f);
+        putTrim(cx + ix * 1.18, topY + 0.38, cz + iz * 1.18, yaw, 7.7, 0.55, 0.1, 0x75552f);
+      }
       // Support posts at both ends of the tier front.
       for (const sideSign of [-1, 1]) {
         putTrim(
@@ -1232,9 +1391,8 @@ function buildStands(
     const fTop = 1.16 + 3 * 0.055;
     const cxTop = ca * (PITCH_LENGTH / 2) * fTop;
     const czTop = sa * ((PITCH_WIDTH / 2) * fTop + 3 * 1.1);
-    const hlTop = Math.hypot(cxTop, czTop) || 1;
-    const ixTop = -cxTop / hlTop;
-    const izTop = -czTop / hlTop;
+    const ixTop = ix;
+    const izTop = iz;
     const railY = 0.8 + 3 * 1.5 + 0.75;
     putTrim(cxTop + ixTop * 1.25, railY + 0.62, czTop + izTop * 1.25, yaw, 7.7, 0.1, 0.1, 0x2f2a24);
     putTrim(cxTop + ixTop * 1.25, railY + 0.32, czTop + izTop * 1.25, yaw, 7.7, 0.07, 0.07, 0x2f2a24);
@@ -1247,9 +1405,8 @@ function buildStands(
     const fBand = 1.16 + 2 * 0.055;
     const cxBand = ca * (PITCH_LENGTH / 2) * fBand;
     const czBand = sa * ((PITCH_WIDTH / 2) * fBand + 2 * 1.1);
-    const hlBand = Math.hypot(cxBand, czBand) || 1;
-    const ixBand = -cxBand / hlBand;
-    const izBand = -czBand / hlBand;
+    const ixBand = ix;
+    const izBand = iz;
     putTrim(
       cxBand - ixBand * 1.22, 3.82, czBand - izBand * 1.22,
       yaw, 7.5, 0.26, 0.18, HOUSES[houseIndexForPosition(cxBand, czBand)]!.primary,
@@ -1265,42 +1422,41 @@ function buildStands(
       );
     }
     putTrim(cxTop - ixTop * 2.25, 7.28, czTop - izTop * 2.25, yaw, 10.4, 0.34, 1.3, 0x3d2c19);
-    putTrim(cxTop - ixTop * 2.8, 0.25, czTop - izTop * 2.8, yaw, 10.4, 0.95, 0.16, 0x6e5a44);
-    // Grand entry arches at eight bowl gates (pitch-facing, low flight),
-    // seated back against the lowest tier: tier-0 front face is 1.15 m
-    // inward of its centre, so the arch centreline sits 1.5 m inward —
-    // pier backs (0.45 m) embed into the tier/plinth face, wide feet
-    // ground the piers on the track, and a dark recess panel flush
-    // with the tier face backs the opening. The centre voussoir is a
-    // flush vertical stone keystone (no floating tilted wedge).
-    if (i % 6 === 0) {
+    putTrim(cxTop - ixTop * 2.8, 0.25, czTop - izTop * 2.8, yaw, 10.4, 0.95, 0.16, 0x6e5a44, 0, 0, 1);
+    // Grand entry arches at eight bowl gates, aligned to the stand
+    // boxes: centreline 1.5 m inward of the lowest tier, pier backs
+    // buried in the tier face, and a continuous stone ring springing
+    // from the imposts over a dark arched passage.
+    if (gate) {
       const f0 = 1.16;
       const cx0 = ca * (PITCH_LENGTH / 2) * f0;
       const cz0 = sa * ((PITCH_WIDTH / 2) * f0);
-      const hl0 = Math.hypot(cx0, cz0) || 1;
-      const ix0 = -cx0 / hl0;
-      const iz0 = -cz0 / hl0;
-      const axp = cx0 + ix0 * 1.5;
-      const azp = cz0 + iz0 * 1.5;
+      const axp = cx0 + ix * 1.5;
+      const azp = cz0 + iz * 1.5;
       const stone = 0x6e5a44;
       const stoneLight = 0x8a7358;
-      putTrim(axp - ix0 * 0.42, 2.5, azp - iz0 * 0.42, yaw, 3.5, 5.0, 0.16, 0x2a2118);
+      const springY = 5.02;
       for (const sideSign of [-1, 1] as const) {
-        putTrim(axp + tx * 2.05 * sideSign, 2.3, azp + tz * 2.05 * sideSign, yaw, 1.05, 5.4, 0.9, stone);
-        putTrim(axp + tx * 2.05 * sideSign, 0.22, azp + tz * 2.05 * sideSign, yaw, 1.35, 0.5, 1.15, 0x5c4a36);
-        putTrim(axp + tx * 2.05 * sideSign, 4.85, azp + tz * 2.05 * sideSign, yaw, 1.2, 0.35, 1.02, stoneLight);
+        putTrim(axp + tx * 2.05 * sideSign, 2.3, azp + tz * 2.05 * sideSign, yaw, 1.05, 5.4, 0.9, stone, 0, 0, 1);
+        putTrim(axp + tx * 2.05 * sideSign, 0.22, azp + tz * 2.05 * sideSign, yaw, 1.35, 0.5, 1.15, 0x5c4a36, 0, 0, 1);
+        putTrim(axp + tx * 2.05 * sideSign, 4.85, azp + tz * 2.05 * sideSign, yaw, 1.2, 0.35, 1.02, stoneLight, 0, 0, 1);
       }
-      // Segmented round arch (4 voussoirs + flush keystone).
-      for (let k = 0; k < 5; k++) {
-        const ang = (k / 4) * Math.PI;
-        const along = Math.cos(ang) * 2.05;
-        const upArch = 5.1 + Math.sin(ang) * 1.68;
-        if (k === 2) {
-          putTrim(axp, 6.3, azp, yaw, 0.78, 1.6, 1.06, stoneLight);
-        } else {
-          putTrim(axp + tx * along, upArch, azp + tz * along, yaw, 1.5, 0.55, 0.98, stone, 0, ang - Math.PI / 2);
-        }
-      }
+      q.setFromEuler(new THREE.Euler(0, yaw, 0));
+      const placeArch = (src: THREE.BufferGeometry, y: number, zOff: number, hex: number, surf: number) => {
+        const g = src.clone();
+        p.set(axp + ix * zOff, y, azp + iz * zOff);
+        s.set(1, 1, 1);
+        m.compose(p, q, s);
+        g.applyMatrix4(m);
+        setConstantColor(g, new THREE.Color(hex));
+        paintWorldUVs(g);
+        setSurf(g, surf);
+        trimExtras.push(g);
+      };
+      // Sit the dark passage just pitch-side of the tier face so the
+      // wooden blocks cannot swallow it, and behind the pier fronts.
+      placeArch(archRecess, 0, 0.06, 0x241c16, 2);
+      placeArch(archRing, springY, 0, stoneLight, 1);
     }
     // Vertical house banners hanging from the eaves rail in FRONT of
     // the top tier (pitch-side), with >=0.55 m clearance from every
@@ -1346,7 +1502,7 @@ function buildStands(
       s.set(1, 1, 1);
       m.compose(p, q, s);
       col.setHex(0xffd9a0).multiplyScalar(2.2);
-      trimEntries.push({ matrix: m.clone(), r: col.r, g: col.g, b: col.b, ao: false });
+      trimEntries.push({ matrix: m.clone(), r: col.r, g: col.g, b: col.b, ao: false, surf: 2 });
     }
   }
   const blockParts = blockMatrices.map((mm) => {
@@ -1620,7 +1776,7 @@ function buildTowers(
   const putTrim = (
     x: number, y: number, z: number, yaw: number,
     sx: number, sy: number, sz: number, hex: number,
-    rx = 0, rz = 0,
+    rx = 0, rz = 0, surf = 0,
   ) => {
     e.set(0, yaw, 0);
     q.setFromEuler(e);
@@ -1635,7 +1791,8 @@ function buildTowers(
     m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, sz));
     col.setHex(hex);
     if (hex === GOLD) col.multiplyScalar(2.2);
-    trimEntries.push({ matrix: m.clone(), r: col.r, g: col.g, b: col.b, ao: true });
+    const plain = hex === GOLD || hex === IRON || hex === 0x201912 || hex === 0x4c3828;
+    trimEntries.push({ matrix: m.clone(), r: col.r, g: col.g, b: col.b, ao: true, surf: plain ? 2 : surf });
   };
 
   for (let ci = 0; ci < COUNT; ci++) {
@@ -1689,7 +1846,7 @@ function buildTowers(
     battenSeg(gy + Math.min(3, levels) * lvlH, topY - 0.1, 2.34 * ws);
     // Stepped buttress feet at the four base corners.
     for (const [ox, oz] of [[-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]] as [number, number][]) {
-      putTrim(cx + ox * ws, gy + 1.2, cz + oz * ws, 0, 1.15 * ws, 3.4, 1.15 * ws, STONE_DRESS);
+      putTrim(cx + ox * ws, gy + 1.2, cz + oz * ws, 0, 1.15 * ws, 3.4, 1.15 * ws, STONE_DRESS, 0, 0, 1);
     }
     // Gallery platform + parapets + corner posts to the roof.
     m.makeScale(1.45 * ws, 1.0, 1.45 * ws);
@@ -1713,7 +1870,7 @@ function buildTowers(
     // Angled stone corbels under the platform.
     for (const [ox, oz] of [[-2.3, -2.3], [2.3, -2.3], [-2.3, 2.3], [2.3, 2.3]] as [number, number][]) {
       const yawC = Math.atan2(ox, oz);
-      putTrim(cx + ox * ws, topY - 0.75, cz + oz * ws, yawC, 0.55 * ws, 1.9, 0.55 * ws, STONE_DRESS, 0.55);
+      putTrim(cx + ox * ws, topY - 0.75, cz + oz * ws, yawC, 0.55 * ws, 1.9, 0.55 * ws, STONE_DRESS, 0.55, 0, 1);
     }
     // Arched balcony openings on the pitch-facing platform faces:
     // dark recess panel + stone lintel/jamb dressings (trim, 1 draw).
@@ -1723,11 +1880,11 @@ function buildTowers(
       const tzF = -fx;
       const dist = 3.42 * ws;
       putTrim(cx + fx * dist, topY + 0.5, cz + fz * dist, yawF, 3.6 * ws, 0.85, 0.16, 0x201912);
-      putTrim(cx + fx * (dist + 0.02), topY + 1.08, cz + fz * (dist + 0.02), yawF, 4.0 * ws, 0.35, 0.26, STONE_DRESS);
+      putTrim(cx + fx * (dist + 0.02), topY + 1.08, cz + fz * (dist + 0.02), yawF, 4.0 * ws, 0.35, 0.26, STONE_DRESS, 0, 0, 1);
       for (const sgn of [-1, 1] as const) {
         putTrim(
           cx + fx * (dist + 0.02) + txF * 1.9 * ws * sgn, topY + 0.5, cz + fz * (dist + 0.02) + tzF * 1.9 * ws * sgn,
-          yawF, 0.35 * ws, 0.95, 0.26, STONE_DRESS,
+          yawF, 0.35 * ws, 0.95, 0.26, STONE_DRESS, 0, 0, 1,
         );
       }
     }
@@ -1972,10 +2129,11 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
 
   const stoneParts: THREE.BufferGeometry[] = [];
   const trimEntries: TrimEntry[] = [];
+  const trimExtras: THREE.BufferGeometry[] = [];
   const clothEntries: ClothEntry[] = [];
   const goldParts: THREE.BufferGeometry[] = [];
   const hoops = buildHoops(scene, goldParts);
-  const stands = buildStands(scene, stoneParts, trimEntries, clothEntries);
+  const stands = buildStands(scene, stoneParts, trimEntries, trimExtras, clothEntries);
   const towers = buildTowers(scene, stoneParts, trimEntries, clothEntries, goldParts);
   const vista = buildVista(scene, SUN_DIR);
   const castle = buildCastle(scene, SUN_DIR);
@@ -2010,9 +2168,40 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   castle.group.remove(castle.stone);
   castle.stone = stoneMesh;
 
+  const trimWood = pbrMaps('wood', 2);
+  const trimStone = pbrMaps('stone', 3);
   const trimMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   trimMat.color = new THREE.Color(1.18, 1.18, 1.18);
-  const trimMesh = new THREE.Mesh(bakeTrimGeometry(trimEntries), trimMat);
+  // One trim draw still: wood and stone maps are chosen per vertex.
+  // Luminance of the map keeps the authored piece colour while the
+  // grain breaks up the old flat boxes. surf 2 stays untextured.
+  trimMat.onBeforeCompile = (shader) => {
+    shader.uniforms['uWoodMap'] = { value: trimWood.map };
+    shader.uniforms['uStoneMap'] = { value: trimStone.map };
+    // uv is already an attribute; vUv is not emitted unless the
+    // material has a map, so trim carries its own UV varying.
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aSurf;\nvarying float vSurf;\nvarying vec2 vTrimUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = aSurf;\nvTrimUv = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform sampler2D uWoodMap;\nuniform sampler2D uStoneMap;\nvarying float vSurf;\nvarying vec2 vTrimUv;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        [
+          '#include <color_fragment>',
+          'if (vSurf < 1.5) {',
+          '  vec3 grain = vSurf < 0.5 ? texture2D(uWoodMap, vTrimUv).rgb : texture2D(uStoneMap, vTrimUv).rgb;',
+          '  float luma = dot(grain, vec3(0.299, 0.587, 0.114));',
+          '  diffuseColor.rgb *= mix(1.0, luma * 1.55, 0.72);',
+          '}',
+        ].join('\n'),
+      );
+  };
+  trimMat.customProgramCacheKey = () => 'quest-trim-grain';
+  const trimMesh = new THREE.Mesh(bakeTrimGeometry(trimEntries, trimExtras), trimMat);
   trimMesh.frustumCulled = false;
   trimMesh.name = 'StadiumTrim';
   scene.add(trimMesh);
@@ -2022,6 +2211,7 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   {
     const winGeo = castle.windows.geometry as THREE.BufferGeometry;
     setConstantColor(winGeo, new THREE.Color(0xffbe62).multiplyScalar(2.2));
+    setSurf(winGeo, 2);
     trimMesh.geometry = mergeGeometries([trimMesh.geometry, winGeo]);
     castle.group.remove(castle.windows);
     castle.windows = trimMesh;
