@@ -62,17 +62,17 @@ export interface Vec3Like { x: number; y: number; z: number }
 export const PITCH_BOUNDS = { minY: 0, maxY: 28 };
 // Oval pitch outline the player is soft-walled inside (metres).
 export const PITCH_RADII = { x: 60, z: 22.5 };
-// Expanded playable flight area (~1 stadium-width beyond the exterior
-// stadium walls, which sit at rx ≈ 78 m, rz ≈ 40 m).
-export const FLIGHT_SOFT_RADII = { x: 155, z: 115 };
+// Playable flight reaches the near Highlands, the castle crag and the
+// loch, so the stadium is a place you can leave and fly back to.
+export const FLIGHT_SOFT_RADII = { x: 480, z: 380 };
 // Last-resort outer safety envelope if pushed far past the turn-back zone.
-export const FLIGHT_HARD_RADII = { x: 190, z: 145 };
-// Expanded vertical flight envelope (metres).
-export const FLIGHT_BOUNDS = { minY: 0, maxY: 55 };
+export const FLIGHT_HARD_RADII = { x: 600, z: 480 };
+// High enough to look down on the whole stadium and the near hills.
+export const FLIGHT_BOUNDS = { minY: 0, maxY: 140 };
 export const BOUNDARY_MAX_TURN_DEG_PER_SEC = 105;
 export const BOUNDARY_EXCESS_SPAN = 0.22;
 export const TERRAIN_CLEARANCE_M = 1.5;
-export const CEILING_EASE_BAND_M = 6;
+export const CEILING_EASE_BAND_M = 12;
 
 export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;

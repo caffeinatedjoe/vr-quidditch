@@ -10,10 +10,10 @@ const r3 = v => Math.round(v * 1000) / 1000;
 
 // --- Constants & backward compatibility ---
 check("PITCH_RADII preserved at 60 x 22.5", F.PITCH_RADII.x === 60 && F.PITCH_RADII.z === 22.5);
-check("FLIGHT_SOFT_RADII expands outside stadium", F.FLIGHT_SOFT_RADII.x === 155 && F.FLIGHT_SOFT_RADII.z === 115);
+check("FLIGHT_SOFT_RADII reaches the castle and loch", F.FLIGHT_SOFT_RADII.x === 480 && F.FLIGHT_SOFT_RADII.z === 380);
 check("FLIGHT_HARD_RADII wraps outside FLIGHT_SOFT_RADII",
   F.FLIGHT_HARD_RADII.x > F.FLIGHT_SOFT_RADII.x && F.FLIGHT_HARD_RADII.z > F.FLIGHT_SOFT_RADII.z);
-check("FLIGHT_BOUNDS raises ceiling to 55 m", F.FLIGHT_BOUNDS.minY === 0 && F.FLIGHT_BOUNDS.maxY === 55);
+check("FLIGHT_BOUNDS raises ceiling to 140 m", F.FLIGHT_BOUNDS.minY === 0 && F.FLIGHT_BOUNDS.maxY === 140);
 check("BOUNDARY_MAX_TURN_DEG_PER_SEC exceeds MAX_TURN_DEG_PER_SEC",
   F.BOUNDARY_MAX_TURN_DEG_PER_SEC > F.MAX_TURN_DEG_PER_SEC,
   `${F.BOUNDARY_MAX_TURN_DEG_PER_SEC} > ${F.MAX_TURN_DEG_PER_SEC}`);
@@ -22,27 +22,29 @@ check("BOUNDARY_MAX_TURN_DEG_PER_SEC exceeds MAX_TURN_DEG_PER_SEC",
 check("at origin -> 0 turn-back", F.boundaryTurnRateDeg({ x: 0, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }) === 0);
 check("outside stadium wall but inside soft ellipse (x=120, z=0) -> 0 turn-back",
   F.boundaryTurnRateDeg({ x: 120, y: 15, z: 0 }, { x: 1, y: 0, z: 0 }) === 0);
-check("on soft ellipse boundary (x=155, z=0) -> 0 turn-back",
-  F.boundaryTurnRateDeg({ x: 155, y: 15, z: 0 }, { x: 1, y: 0, z: 0 }) === 0);
-check("on soft ellipse boundary (x=0, z=115) -> 0 turn-back",
-  F.boundaryTurnRateDeg({ x: 0, y: 15, z: 115 }, { x: 0, y: 0, z: 1 }) === 0);
+check("castle crag stays inside the soft ellipse",
+  F.boundaryTurnRateDeg({ x: 48, y: 40, z: -178 }, { x: 0, y: 0, z: -1 }) === 0);
+check("on soft ellipse boundary (x=480, z=0) -> 0 turn-back",
+  F.boundaryTurnRateDeg({ x: 480, y: 15, z: 0 }, { x: 1, y: 0, z: 0 }) === 0);
+check("on soft ellipse boundary (x=0, z=380) -> 0 turn-back",
+  F.boundaryTurnRateDeg({ x: 0, y: 15, z: 380 }, { x: 0, y: 0, z: 1 }) === 0);
 
 // --- Outside soft ellipse: smooth turn toward center ---
 {
   // At +X=175 facing north (-Z): center (-X) is to the LEFT -> negative yaw rate.
-  const rateLeft = F.boundaryTurnRateDeg({ x: 175, y: 15, z: 0 }, { x: 0, y: 0, z: -1 });
+  const rateLeft = F.boundaryTurnRateDeg({ x: 540, y: 15, z: 0 }, { x: 0, y: 0, z: -1 });
   check("east of stadium facing north -> turns left (< 0) toward center", rateLeft < -20, r3(rateLeft));
 
   // At +X=175 facing south (+Z): center (-X) is to the RIGHT -> positive yaw rate.
-  const rateRight = F.boundaryTurnRateDeg({ x: 175, y: 15, z: 0 }, { x: 0, y: 0, z: 1 });
+  const rateRight = F.boundaryTurnRateDeg({ x: 540, y: 15, z: 0 }, { x: 0, y: 0, z: 1 });
   check("east of stadium facing south -> turns right (> 0) toward center", rateRight > 20, r3(rateRight));
   check("symmetric left/right tangential turn magnitudes match",
     Math.abs(Math.abs(rateLeft) - Math.abs(rateRight)) < 1e-6, `${r3(rateLeft)} vs ${r3(rateRight)}`);
 
   // Progressive ramp with excess: farther outside -> stronger turn, saturating at BOUNDARY_MAX_TURN_DEG_PER_SEC.
-  const nearEdge = Math.abs(F.boundaryTurnRateDeg({ x: 160, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }));
-  const midZone = Math.abs(F.boundaryTurnRateDeg({ x: 172, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }));
-  const fullZone = Math.abs(F.boundaryTurnRateDeg({ x: 190, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }));
+  const nearEdge = Math.abs(F.boundaryTurnRateDeg({ x: 500, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }));
+  const midZone = Math.abs(F.boundaryTurnRateDeg({ x: 540, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }));
+  const fullZone = Math.abs(F.boundaryTurnRateDeg({ x: 600, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }));
   check("turn rate ramps smoothly from edge to full excess",
     nearEdge > 0 && nearEdge < midZone && midZone < fullZone && Math.abs(fullZone - F.BOUNDARY_MAX_TURN_DEG_PER_SEC) < 1e-6,
     `${r3(nearEdge)} < ${r3(midZone)} < ${r3(fullZone)}`);
@@ -51,11 +53,11 @@ check("on soft ellipse boundary (x=0, z=115) -> 0 turn-back",
 // --- Exact 180 deg radial outward heading: deterministic, no oscillation ---
 {
   const radialCases = [
-    { name: "+X", pos: { x: 175, y: 15, z: 0 }, fwd: { x: 1, y: 0, z: 0 } },
-    { name: "-X", pos: { x: -175, y: 15, z: 0 }, fwd: { x: -1, y: 0, z: 0 } },
-    { name: "+Z", pos: { x: 0, y: 15, z: 130 }, fwd: { x: 0, y: 0, z: 1 } },
-    { name: "-Z", pos: { x: 0, y: 15, z: -130 }, fwd: { x: 0, y: 0, z: -1 } },
-    { name: "diag", pos: { x: 130, y: 15, z: 95 }, fwd: { x: 130, y: 0, z: 95 } },
+    { name: "+X", pos: { x: 540, y: 15, z: 0 }, fwd: { x: 1, y: 0, z: 0 } },
+    { name: "-X", pos: { x: -540, y: 15, z: 0 }, fwd: { x: -1, y: 0, z: 0 } },
+    { name: "+Z", pos: { x: 0, y: 15, z: 430 }, fwd: { x: 0, y: 0, z: 1 } },
+    { name: "-Z", pos: { x: 0, y: 15, z: -430 }, fwd: { x: 0, y: 0, z: -1 } },
+    { name: "diag", pos: { x: 400, y: 15, z: 300 }, fwd: { x: 400, y: 0, z: 300 } },
   ];
   for (const c of radialCases) {
     const r = F.boundaryTurnRateDeg(c.pos, c.fwd);
@@ -78,7 +80,7 @@ function simulateOutwardArc(startPos, startYawRad, opposeTurnDeg = 0) {
   let hitHard = false;
   let returnedInside = false;
 
-  for (let i = 0; i < 72 * 8; i++) {
+  for (let i = 0; i < 72 * 24; i++) {
     const bTurn = F.boundaryTurnRateDeg(pos, fwd, F.FLIGHT_SOFT_RADII);
     const s = Math.sign(bTurn);
     if (s !== 0) {
@@ -112,19 +114,19 @@ function simulateOutwardArc(startPos, startYawRad, opposeTurnDeg = 0) {
 
 {
   // Heading directly outward along +X (yaw = -pi/2 -> fwd = (+1, 0, 0)).
-  const simX = simulateOutwardArc({ x: 156, y: 20, z: 0 }, -Math.PI / 2, 0);
+  const simX = simulateOutwardArc({ x: 486, y: 20, z: 0 }, -Math.PI / 2, 0);
   check("direct +X outward flight arcs smoothly back inside with 0 oscillation",
     simX.returnedInside && simX.signFlips === 0 && !simX.hitHard,
     `returned=${simX.returnedInside} flips=${simX.signFlips} hitHard=${simX.hitHard}`);
 
   // Heading directly outward along +Z (narrow axis, yaw = pi -> fwd = (0, 0, +1)).
-  const simZ = simulateOutwardArc({ x: 0, y: 20, z: 116 }, Math.PI, 0);
+  const simZ = simulateOutwardArc({ x: 0, y: 20, z: 386 }, Math.PI, 0);
   check("direct +Z outward flight arcs smoothly back inside without hitting hard wall",
     simZ.returnedInside && simZ.signFlips === 0 && !simZ.hitHard,
     `returned=${simZ.returnedInside} flips=${simZ.signFlips} hitHard=${simZ.hitHard}`);
 
   // Even when the player holds full opposite turn (-70 deg/s), boundary turn overcomes it.
-  const simFight = simulateOutwardArc({ x: 156, y: 20, z: 0 }, -Math.PI / 2, -F.MAX_TURN_DEG_PER_SEC);
+  const simFight = simulateOutwardArc({ x: 486, y: 20, z: 0 }, -Math.PI / 2, -F.MAX_TURN_DEG_PER_SEC);
   check("full opposing player turn still curves back inside soft ellipse",
     simFight.returnedInside,
     `returned=${simFight.returnedInside} end=(${r3(simFight.endPos.x)},${r3(simFight.endPos.z)})`);
@@ -132,7 +134,7 @@ function simulateOutwardArc(startPos, startYawRad, opposeTurnDeg = 0) {
 
 // --- Already heading back inward: eases off smoothly to 0 ---
 {
-  const pos = { x: 185, y: 15, z: 0 }; // inward is (-1, 0)
+  const pos = { x: 560, y: 15, z: 0 }; // inward is (-1, 0)
   const fullSide = Math.abs(F.boundaryTurnRateDeg(pos, { x: 0, y: 0, z: -1 })); // dot = 0
   const at45 = Math.abs(F.boundaryTurnRateDeg(pos, { x: -Math.SQRT1_2, y: 0, z: -Math.SQRT1_2 })); // dot = 0.707
   const at25 = Math.abs(F.boundaryTurnRateDeg(pos, { x: -Math.cos(25 * Math.PI / 180), y: 0, z: -Math.sin(25 * Math.PI / 180) }));
@@ -148,37 +150,37 @@ function simulateOutwardArc(startPos, startYawRad, opposeTurnDeg = 0) {
   F.boundaryInwardDrift({ x: 100, y: 10, z: 0 }, 0, F.FLIGHT_SOFT_RADII, out);
   check("hover inside soft ellipse -> 0 inward drift", out.x === 0 && out.z === 0);
 
-  F.boundaryInwardDrift({ x: 180, y: 10, z: 0 }, 0, F.FLIGHT_SOFT_RADII, out);
+  F.boundaryInwardDrift({ x: 540, y: 10, z: 0 }, 0, F.FLIGHT_SOFT_RADII, out);
   check("hover outside soft ellipse -> gentle inward drift toward center", out.x < -1 && Math.abs(out.z) < 1e-9, r3(out.x));
 
-  F.boundaryInwardDrift({ x: 180, y: 10, z: 0 }, 6, F.FLIGHT_SOFT_RADII, out);
+  F.boundaryInwardDrift({ x: 540, y: 10, z: 0 }, 6, F.FLIGHT_SOFT_RADII, out);
   check("flying at normal speed outside -> 0 drift (turn-back arc handles it)", out.x === 0 && out.z === 0);
 }
 
 // --- Outer hard-envelope safety + ceiling ease + terrain clearance ---
 {
-  const p = { x: 230, y: 70, z: 0 };
+  const p = { x: 680, y: 170, z: 0 };
   const v = { x: 10, y: 5, z: 2 };
   const hit = F.applySoftBounds(p, v, F.FLIGHT_HARD_RADII, F.FLIGHT_BOUNDS);
-  check("FLIGHT_HARD_RADII clamps extreme position inside 190 m and 55 m ceiling",
+  check("FLIGHT_HARD_RADII clamps extreme position inside 600 m and 140 m ceiling",
     hit && p.x <= F.FLIGHT_HARD_RADII.x + 1e-9 && p.y === F.FLIGHT_BOUNDS.maxY && v.x <= 1e-9 && v.y === 0,
     `pos=(${r3(p.x)},${r3(p.y)}) vel=(${r3(v.x)},${r3(v.y)})`);
 
-  // Ceiling ease: untouched below 49 m, attenuated between 49..55 m, dive untouched.
+  // Ceiling ease: untouched below 128 m, attenuated between 128..140 m, dive untouched.
   const vLow = { x: 10, y: 6, z: 0 };
-  F.applyCeilingEase(40, vLow);
-  check("ceiling ease untouched below soft band (40 m)", vLow.y === 6);
+  F.applyCeilingEase(120, vLow);
+  check("ceiling ease untouched below soft band (120 m)", vLow.y === 6);
 
   const vMid = { x: 10, y: 6, z: 0 };
-  F.applyCeilingEase(52, vMid);
-  check("ceiling ease attenuates climb inside top band (52 m)", vMid.y > 0 && vMid.y < 6, r3(vMid.y));
+  F.applyCeilingEase(134, vMid);
+  check("ceiling ease attenuates climb inside top band (134 m)", vMid.y > 0 && vMid.y < 6, r3(vMid.y));
 
   const vTop = { x: 10, y: 6, z: 0 };
-  F.applyCeilingEase(55, vTop);
-  check("ceiling ease zeroes climb at maxY (55 m)", Math.abs(vTop.y) < 1e-9, r3(vTop.y));
+  F.applyCeilingEase(140, vTop);
+  check("ceiling ease zeroes climb at maxY (140 m)", Math.abs(vTop.y) < 1e-9, r3(vTop.y));
 
   const vDive = { x: 10, y: -5, z: 0 };
-  F.applyCeilingEase(54, vDive);
+  F.applyCeilingEase(138, vDive);
   check("ceiling ease does not slow downward dives", vDive.y === -5);
 
   // Terrain clearance: pitch floor stays 0, outside hills clear terrain + 1.5, depressions clamp to minY.

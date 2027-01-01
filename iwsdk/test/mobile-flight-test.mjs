@@ -217,11 +217,11 @@ const qLen = q => Math.hypot(q.x, q.y, q.z, q.w);
     fwd.y > -0.05 && pos.y >= 0,
     `endFwdY=${r3(fwd.y)} endY=${r3(pos.y)}`);
 
-  // Climbing toward ceiling (55 m) at y=51 m: should smoothly pitch down away from ceiling.
+  // Climbing toward the ceiling at y = maxY - 4: should smoothly pitch down.
   const stTop = M.createMobileFlightState();
   M.resetMobileFlight(stTop, 0, 35 * Math.PI / 180);
   M.beginMobileTouch(stTop, 200, 400);
-  const posTop = { x: 0, y: 51, z: 0 };
+  const posTop = { x: 0, y: F.FLIGHT_BOUNDS.maxY - 4, z: 0 };
   for (let i = 0; i < 60 * 2; i++) {
     M.stepMobileFlight(stTop, {
       dt, viewportWidth: 390, viewportHeight: 844,
@@ -232,7 +232,7 @@ const qLen = q => Math.hypot(q.x, q.y, q.z, q.w);
     posTop.y = Math.min(F.FLIGHT_BOUNDS.maxY, posTop.y + vel.y * dt);
     posTop.z += vel.z * dt;
   }
-  check("climbing near 55 m ceiling smoothly curves nose down away from ceiling",
+  check("climbing near the ceiling smoothly curves nose down away from ceiling",
     fwd.y < 0.05 && posTop.y <= F.FLIGHT_BOUNDS.maxY,
     `endFwdY=${r3(fwd.y)} endY=${r3(posTop.y)}`);
 }
@@ -240,17 +240,17 @@ const qLen = q => Math.hypot(q.x, q.y, q.z, q.w);
 // --- Outer stadium turn-back integration on mobile ---
 {
   const st = M.createMobileFlightState();
-  // Start just outside +X soft boundary (156 m), facing directly outward (+X -> yaw = -pi/2).
+  // Start just outside the +X soft boundary, facing directly outward.
   M.resetMobileFlight(st, -Math.PI / 2, 0);
   M.beginMobileTouch(st, 200, 400);
-  const pos = { x: 156, y: 20, z: 0 };
+  const pos = { x: F.FLIGHT_SOFT_RADII.x + 6, y: 20, z: 0 };
   const vel = { x: 0, y: 0, z: 0 };
   const fwd = { x: 1, y: 0, z: 0 };
   const dt = 1 / 60;
   let returnedInside = false;
   let hitHard = false;
 
-  for (let i = 0; i < 60 * 8; i++) {
+  for (let i = 0; i < 60 * 24; i++) {
     M.quatForward(st.quat, fwd);
     const bTurn = F.boundaryTurnRateDeg(pos, fwd, F.FLIGHT_SOFT_RADII);
     M.stepMobileFlight(st, {
