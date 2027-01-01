@@ -2299,7 +2299,7 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   freezeStaticTree(vista.trees);
   freezeStaticTree(castle.group);
   let skyMood = 0;
-  let moodFogNear = 320;
+  let moodFogNear = 400;
   const applyMood = (mood: SkyMood) => {
     skyMood = mood.id;
     moodFogNear = mood.fogNear;

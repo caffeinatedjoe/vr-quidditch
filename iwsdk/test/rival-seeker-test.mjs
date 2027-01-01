@@ -99,7 +99,7 @@ const rng = (() => {
 check("sky name dusk", S.skyMoodByName("dusk") === S.SKY_DUSK);
 check("sky name overcast", S.skyMoodByName("overcast") === S.SKY_OVERCAST);
 check("sky cycle wraps", S.nextSkyMood(S.SKY_OVERCAST) === S.SKY_GOLDEN);
-check("golden mood keeps the long haze", S.skyMoodAt(0).fogNear === 320);
+check("golden mood keeps the long haze", S.skyMoodAt(0).fogNear === 400 && S.skyMoodAt(0).fogFar === 1280);
 check("overcast pulls fog in", S.skyMoodAt(2).fogNear < S.skyMoodAt(0).fogNear);
 check("haze is off near the grass", altitudeHazeAmount(2) === 0);
 check("haze is full high above the stands", altitudeHazeAmount(24) === 1);
