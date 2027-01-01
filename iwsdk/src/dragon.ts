@@ -1,4 +1,4 @@
-// dragon.ts — Hungarian Horntail overhaul: sculpted wyvern built from
+// dragon.ts — Hungarian Horntail: sculpted wyvern built from
 // lofted cross-sections (body/neck/tail, skull, jaw), tapered-tube horns,
 // articulated bat wings with scalloped membrane, clawed legs and a
 // bronze-spiked tail mace. ONE merged mesh / ONE draw call (+ flame).
@@ -55,7 +55,9 @@ function paint(
   geo: THREE.BufferGeometry,
   fn: PaintFn | number | [number, number, number],
 ): THREE.BufferGeometry {
-  geo.computeVertexNormals();
+  // Keep authored smooth normals. Recomputing on the non-indexed loft
+  // flattens every facet and turns the torso into stacked rings.
+  if (!geo.attributes.normal) geo.computeVertexNormals();
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
@@ -420,18 +422,18 @@ function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 // --- Palette (linear-space vertex colours) ---
-// Pass 2: DARK relief — charcoal/obsidian hide, gunmetal-bronze flank,
-// muted grey-brown belly (NOT tan/gold), aged grey-bone horns.
-const C_DORSAL: [number, number, number] = lin(0x1f1d1b); // charcoal-obsidian back
-const C_FLANK: [number, number, number] = lin(0x2e2c29); // dark gunmetal flank
-const C_BELLY: [number, number, number] = lin(0x3f3a33); // muted grey-brown belly/throat
-const C_HEAD: [number, number, number] = lin(0x27231f); // dark skull bronze
-const C_MEMBRANE: [number, number, number] = lin(0x2a1e14); // soot-brown wing skin
-const C_WINGBONE: [number, number, number] = lin(0x25211b); // arm/finger bone-skin
-const C_HORN: [number, number, number] = lin(0x6b6353); // aged grey-bone horn
-const C_HORN_DARK: [number, number, number] = lin(0x504636); // dark horn base
-const C_SPIKE_BASE: [number, number, number] = lin(0x4d3b26); // dark bronze spike base
-const C_SPIKE_TIP: [number, number, number] = lin(0x9a8a68); // aged bone spike tip
+// Charcoal hide with a readable belly, bronze flank, and pale horn crown
+// so the silhouette separates from sky and castle at orbit distance.
+const C_DORSAL: [number, number, number] = lin(0x2a2622); // charcoal back
+const C_FLANK: [number, number, number] = lin(0x3d342b); // warm bronze flank
+const C_BELLY: [number, number, number] = lin(0x6a5844); // lighter belly/throat
+const C_HEAD: [number, number, number] = lin(0x342c26); // dark skull bronze
+const C_MEMBRANE: [number, number, number] = lin(0x241910); // soot wing skin
+const C_WINGBONE: [number, number, number] = lin(0x3a3128); // arm/finger, lighter than membrane
+const C_HORN: [number, number, number] = lin(0x9a8b6c); // pale aged-bone horn
+const C_HORN_DARK: [number, number, number] = lin(0x4e4334); // dark horn base
+const C_SPIKE_BASE: [number, number, number] = lin(0x5c4528); // bronze spike base
+const C_SPIKE_TIP: [number, number, number] = lin(0xc2b084); // pale spike tip
 const C_TEETH: [number, number, number] = lin(0xd9c9a3); // aged ivory fang
 const C_TOOTH_ROOT: [number, number, number] = lin(0x9a8663); // shadowed fang root
 const C_CLAW: [number, number, number] = lin(0x2e2a24);
@@ -451,10 +453,10 @@ function mix3(
 // darker tail gradient. Fragment shader adds scale/bump/mottle detail.
 function skinPaint(dorsal: [number, number, number] = C_DORSAL): PaintFn {
   return (_x, y, z, _nx, ny, _nz) => {
-    const bellyF = clamp01((0.12 - ny) / 0.75);
-    let c = mix3(dorsal, C_FLANK, clamp01((ny + 0.35) / 0.8) * 0.7);
-    c = mix3(c, C_BELLY, bellyF * bellyF * 0.9);
-    const tailDark = clamp01((-z - 3) / 8) * 0.35;
+    const bellyF = clamp01((0.22 - ny) / 0.9);
+    let c = mix3(dorsal, C_FLANK, clamp01((ny + 0.25) / 0.7) * 0.78);
+    c = mix3(c, C_BELLY, bellyF * bellyF);
+    const tailDark = clamp01((-z - 3) / 8) * 0.28;
     c = mix3(c, C_DARK, tailDark * (1 - bellyF));
     void y;
     return c;
@@ -473,21 +475,21 @@ function gradientPaint(
 // Pass 2: hunched muscular torso (deep chest ry>rx, narrower hips) and a
 // clearer sinuous S-curve in the neck (dip at chest, rise, level head).
 const BODY_SECTIONS: Section[] = [
-  { c: [0, 0.02, -11.6], rx: 0.035, ry: 0.035 },
-  { c: [0, 0.05, -10.8], rx: 0.11, ry: 0.11 },
-  { c: [0, 0.11, -9.6], rx: 0.21, ry: 0.21 },
-  { c: [0, 0.17, -8.2], rx: 0.32, ry: 0.33 },
-  { c: [0, 0.22, -6.6], rx: 0.44, ry: 0.46 },
-  { c: [0, 0.23, -5.0], rx: 0.58, ry: 0.62 },
-  { c: [0, 0.18, -3.4], rx: 0.78, ry: 0.82 },
-  { c: [0, 0.11, -1.8], rx: 0.94, ry: 1.05 },
-  { c: [0, 0.10, -0.2], rx: 1.02, ry: 1.16 },
-  { c: [0, 0.15, 1.4], rx: 1.00, ry: 1.14 },
-  { c: [0, 0.29, 2.6], rx: 0.88, ry: 0.93 },
-  { c: [0, 0.54, 3.6], rx: 0.72, ry: 0.75 },
-  { c: [0, 0.93, 4.4], rx: 0.58, ry: 0.60 },
-  { c: [0, 1.35, 5.1], rx: 0.49, ry: 0.51 },
-  { c: [0, 1.62, 5.7], rx: 0.43, ry: 0.46 },
+  { c: [0, 0.04, -11.6], rx: 0.055, ry: 0.05 },
+  { c: [0, 0.08, -10.8], rx: 0.17, ry: 0.16 },
+  { c: [0, 0.14, -9.6], rx: 0.30, ry: 0.29 },
+  { c: [0, 0.20, -8.2], rx: 0.42, ry: 0.42 },
+  { c: [0, 0.24, -6.6], rx: 0.56, ry: 0.58 },
+  { c: [0, 0.22, -5.0], rx: 0.70, ry: 0.74 },
+  { c: [0, 0.14, -3.4], rx: 0.84, ry: 0.92 },
+  { c: [0, 0.05, -1.8], rx: 0.94, ry: 1.14 },
+  { c: [0, 0.02, -0.2], rx: 1.10, ry: 1.34 },
+  { c: [0, 0.08, 1.4], rx: 1.08, ry: 1.30 },
+  { c: [0, 0.26, 2.6], rx: 0.92, ry: 1.02 },
+  { c: [0, 0.56, 3.6], rx: 0.76, ry: 0.82 },
+  { c: [0, 0.98, 4.4], rx: 0.62, ry: 0.66 },
+  { c: [0, 1.38, 5.1], rx: 0.54, ry: 0.57 },
+  { c: [0, 1.64, 5.7], rx: 0.48, ry: 0.50 },
 ];
 
 function bodyTopAt(z: number): { cy: number; ry: number } {
@@ -531,14 +533,14 @@ function buildHead(parts: THREE.BufferGeometry[]): void {
   for (const sd of [1, -1] as const) {
     // Heavy brow ridge overhanging the eye + lower brow ledge.
     const brow = tubeAlong(
-      [[sd * 0.13, 1.88, 6.85], [sd * 0.35, 1.93, 6.48], [sd * 0.45, 1.85, 5.98]],
-      [0.07, 0.13, 0.05],
+      [[sd * 0.12, 1.92, 6.88], [sd * 0.36, 1.98, 6.46], [sd * 0.48, 1.88, 5.94]],
+      [0.09, 0.165, 0.06],
       7, 3,
     );
     parts.push(tag(paint(brow, skinPaint(C_HEAD)), Z_SKIN, { neckFlex: 1 }));
     const ledge = tubeAlong(
-      [[sd * 0.20, 1.78, 6.80], [sd * 0.38, 1.80, 6.44]],
-      [0.05, 0.075],
+      [[sd * 0.20, 1.80, 6.82], [sd * 0.40, 1.82, 6.42]],
+      [0.06, 0.09],
       6, 3,
     );
     parts.push(tag(paint(ledge, skinPaint(C_HEAD)), Z_SKIN, { neckFlex: 1 }));
@@ -552,15 +554,15 @@ function buildHead(parts: THREE.BufferGeometry[]): void {
       (x, y, z) => mix3(C_DARK, C_HEAD, clamp01((z + 0.4) * 1.2)));
     parts.push(tag(nos, Z_SKIN, { neckFlex: 1 }));
     // Dark eye socket sunk under the brow.
-    const socket = ellipsoid(0.115, 0.135, 0.085, sd * 0.335, 1.66, 6.60, sd * 1.05, 0.05, 0);
+    const socket = ellipsoid(0.155, 0.175, 0.10, sd * 0.35, 1.68, 6.58, sd * 1.05, 0.05, 0);
     parts.push(tag(paint(socket, C_DARK), Z_SKIN, { neckFlex: 1 }));
     // Eye: flattened, facing outward-forward so the vertical slit
     // (painted on the local +Z face) reads from the side. Fiery amber.
-    const eye = ellipsoid(0.11, 0.125, 0.075, sd * 0.365, 1.66, 6.63, sd * 1.05, 0.08, sd * 0.1,
+    const eye = ellipsoid(0.148, 0.162, 0.09, sd * 0.395, 1.68, 6.62, sd * 1.05, 0.08, sd * 0.1,
       (x, _y, z) => {
-        const slit = Math.abs(x) < 0.20 && z > 0.15 ? 0.05 : 1.0;
+        const slit = Math.abs(x) < 0.16 && z > 0.12 ? 0.04 : 1.0;
         const shade = 0.85 + 0.15 * z;
-        return [1.7 * slit * shade, 0.5 * slit * shade, 0.06 * slit];
+        return [2.05 * slit * shade, 0.62 * slit * shade, 0.07 * slit];
       });
     parts.push(tag(eye, Z_EYE, { neckFlex: 1 }));
     // Dark gum lines along both jaws (roots the teeth, kills icicle look).
@@ -593,9 +595,8 @@ function buildHead(parts: THREE.BufferGeometry[]): void {
   const maw = ellipsoid(0.23, 0.07, 0.72, 0, 1.26, 7.05);
   parts.push(tag(paint(maw, C_MAW), Z_MAW, { neckFlex: 1 }));
 
-  // Teeth (pass 2): FEWER, shorter, CURVED fangs rooted in the gum and
-  // mostly inside the mouth line — two prominent canines, small teeth
-  // between/behind, irregular lengths. No icicle comb.
+  // Teeth: short curved fangs rooted in the gum and kept inside the mouth
+  // line, with two slightly longer canines. No hanging tusks.
   const fangUp = (x: number, y: number, z: number, len: number, r: number, bend: number) => {
     const g = tubeAlong(
       [[x, y, z], [x * 0.96, y - len * 0.55, z - bend * len * 0.35], [x * 0.9, y - len, z - bend * len]],
@@ -619,14 +620,14 @@ function buildHead(parts: THREE.BufferGeometry[]): void {
     ));
   };
   for (const sd of [1, -1] as const) {
-    fangUp(sd * 0.16, 1.38, 8.00, 0.36, 0.054, 0.30); // prominent canine
-    fangUp(sd * 0.085, 1.40, 8.14, 0.20, 0.036, 0.22); // small front tooth
-    fangUp(sd * 0.23, 1.35, 7.60, 0.23, 0.042, 0.26);
-    fangUp(sd * 0.26, 1.34, 7.12, 0.185, 0.037, 0.24);
-    fangUp(sd * 0.285, 1.34, 6.68, 0.15, 0.033, 0.20);
-    fangLo(sd * 0.10, 1.18, 7.82, 0.135, 0.034, 0.28);
-    fangLo(sd * 0.185, 1.13, 7.38, 0.125, 0.032, 0.24);
-    fangLo(sd * 0.225, 1.09, 6.95, 0.105, 0.028, 0.20);
+    fangUp(sd * 0.13, 1.36, 7.98, 0.20, 0.046, 0.18); // canine, inside the lip
+    fangUp(sd * 0.07, 1.38, 8.12, 0.12, 0.030, 0.14);
+    fangUp(sd * 0.20, 1.35, 7.58, 0.14, 0.036, 0.16);
+    fangUp(sd * 0.23, 1.34, 7.12, 0.12, 0.032, 0.14);
+    fangUp(sd * 0.25, 1.34, 6.68, 0.10, 0.028, 0.12);
+    fangLo(sd * 0.09, 1.22, 7.80, 0.09, 0.028, 0.16);
+    fangLo(sd * 0.16, 1.18, 7.36, 0.08, 0.026, 0.14);
+    fangLo(sd * 0.20, 1.14, 6.94, 0.07, 0.024, 0.12);
   }
 }
 
@@ -649,25 +650,25 @@ function buildHorns(parts: THREE.BufferGeometry[]): void {
     parts.push(tag(paint(g, paintFn), Z_BONE, { neckFlex: 1, jaw: opts.jaw ? 1 : 0 }));
   };
   // Midline crest (3) sweeping back from the occiput.
-  addHorn([0, 2.02, 6.15], [0, 0.30, -1], 1.05, 0.16);
-  addHorn([0, 2.06, 5.80], [0, 0.22, -1], 0.95, 0.15);
-  addHorn([0, 2.02, 5.45], [0, 0.12, -1], 0.80, 0.13);
+  addHorn([0, 2.06, 6.15], [0, 0.34, -1], 1.28, 0.19);
+  addHorn([0, 2.10, 5.80], [0, 0.26, -1], 1.16, 0.175);
+  addHorn([0, 2.06, 5.45], [0, 0.16, -1], 0.98, 0.15);
   // Radiating crown fan (5 per side), all swept back.
   const crown: { o: [number, number, number]; d: [number, number, number]; len: number; r: number }[] = [
-    { o: [0.28, 1.98, 6.05], d: [0.38, 0.34, -1], len: 1.12, r: 0.16 },
-    { o: [0.40, 1.88, 5.85], d: [0.58, 0.18, -1], len: 1.02, r: 0.145 },
-    { o: [0.44, 1.74, 5.65], d: [0.78, 0.02, -0.95], len: 0.90, r: 0.13 },
-    { o: [0.40, 1.60, 5.48], d: [0.92, -0.14, -0.85], len: 0.78, r: 0.115 },
-    { o: [0.30, 1.94, 6.45], d: [0.30, 0.42, -0.8], len: 0.62, r: 0.10 },
+    { o: [0.28, 2.02, 6.05], d: [0.42, 0.38, -1], len: 1.34, r: 0.185 },
+    { o: [0.42, 1.90, 5.85], d: [0.62, 0.22, -1], len: 1.22, r: 0.165 },
+    { o: [0.46, 1.76, 5.65], d: [0.82, 0.04, -0.95], len: 1.08, r: 0.15 },
+    { o: [0.42, 1.60, 5.48], d: [0.96, -0.12, -0.85], len: 0.94, r: 0.13 },
+    { o: [0.30, 1.98, 6.45], d: [0.32, 0.46, -0.8], len: 0.76, r: 0.115 },
   ];
   for (const sd of [1, -1] as const) {
     for (const h of crown) {
       addHorn([sd * h.o[0], h.o[1], h.o[2]], [sd * h.d[0], h.d[1], h.d[2]], h.len, h.r);
     }
     // Cheek hornlet + jaw hornlets (jaw ones ride the hinge).
-    addHorn([sd * 0.36, 1.44, 5.95], [sd * 0.85, -0.22, -0.8], 0.55, 0.07, { bendUp: -0.02 });
-    addHorn([sd * 0.26, 1.05, 5.85], [sd * 0.65, -0.05, -1], 0.48, 0.065, { jaw: true });
-    addHorn([sd * 0.22, 1.02, 6.28], [sd * 0.75, -0.10, -0.9], 0.38, 0.05, { jaw: true });
+    addHorn([sd * 0.38, 1.44, 5.95], [sd * 0.85, -0.22, -0.8], 0.68, 0.085, { bendUp: -0.02 });
+    addHorn([sd * 0.28, 1.05, 5.85], [sd * 0.65, -0.05, -1], 0.58, 0.078, { jaw: true });
+    addHorn([sd * 0.24, 1.02, 6.28], [sd * 0.75, -0.10, -0.9], 0.46, 0.06, { jaw: true });
   }
 }
 
@@ -680,13 +681,13 @@ function buildDorsalSpikes(parts: THREE.BufferGeometry[]): void {
   zs.forEach((z, i) => {
     const top = bodyTopAt(z);
     const shoulderPeak = Math.exp(-((z - 1.0) * (z - 1.0)) / 10.0);
-    let h = 0.20 + 0.30 * shoulderPeak;
-    if (z < -6) h *= Math.max(0.35, 1 - (-6 - z) * 0.18);
-    const jitter = 0.88 + 0.24 * (Math.sin(i * 12.9898) * 43758.5453 % 1 + 1) * 0.5;
+    let h = 0.30 + 0.46 * shoulderPeak;
+    if (z < -6) h *= Math.max(0.38, 1 - (-6 - z) * 0.16);
+    const jitter = 0.82 + 0.28 * (0.5 + 0.5 * Math.sin(i * 2.17 + 0.4));
     h *= jitter;
-    if (h < 0.09) return;
-    const origin: [number, number, number] = [0, top.cy + top.ry - 0.13, z];
-    const g = spike(origin, [0, 0.82, -0.62], h, 0.075 + h * 0.10, 5, 0.38);
+    if (h < 0.12) return;
+    const origin: [number, number, number] = [0, top.cy + top.ry - 0.10, z];
+    const g = spike(origin, [0, 0.78, -0.66], h, 0.10 + h * 0.14, 5, 0.42);
     const tOf = (_x: number, y: number, _zz: number) => (y - origin[1]) / h;
     parts.push(tag(
       paint(g, gradientPaint(C_SPIKE_BASE, C_SPIKE_TIP, tOf)),
@@ -737,9 +738,9 @@ function buildWing(side: 1 | -1, parts: THREE.BufferGeometry[]): void {
       const segF = u * (trailCtrl.length - 1);
       const segI = Math.min(trailCtrl.length - 2, Math.floor(segF));
       const segT = segF - segI;
-      const sag = Math.sin(segT * Math.PI) * (segI === trailCtrl.length - 2 ? 0.25 : 1.0);
-      Tp.z += sag * 0.95; // deep geometric scallops between finger tips
-      Tp.y += sag * 0.10;
+      const sag = Math.sin(segT * Math.PI) * (segI === trailCtrl.length - 2 ? 0.28 : 1.0);
+      Tp.z += sag * 1.18; // deep geometric scallops between finger tips
+      Tp.y += sag * 0.12;
       Pp.lerpVectors(Lp, Tp, vv);
       Pp.y += Math.sin(vv * Math.PI) * 0.22 * (1 - u * 0.35); // camber
       Pp.y -= vv * vv * u * 0.10; // slight outer droop only
@@ -765,14 +766,14 @@ function buildWing(side: 1 | -1, parts: THREE.BufferGeometry[]): void {
   mem.computeVertexNormals();
   const memNI = nonIndexed(mem);
   parts.push(tag(
-    paint(memNI, (_x, _y, _z, _nx, ny) => mix3(C_MEMBRANE, C_DARK, clamp01((0.25 - ny) * 0.5))),
+    paint(memNI, (_x, _y, _z, _nx, ny) => mix3(C_MEMBRANE, C_DARK, clamp01((0.35 - ny) * 0.7))),
     Z_MEMBRANE,
     { wing: true, chord: (_x, _y, _z, _u, vv2) => vv2, flexScale: 0 },
   ));
 
   // Leading-edge arm: shoulder -> elbow -> wrist -> tip (stout spars).
   const armMid: [number, number, number] = [sd * 9.2, 1.50, -0.85];
-  const arm = tubeAlong([P0, P1, P2, armMid, T0], [0.24, 0.19, 0.135, 0.08, 0.03], 7, 4);
+  const arm = tubeAlong([P0, P1, P2, armMid, T0], [0.32, 0.25, 0.175, 0.105, 0.038], 7, 4);
   parts.push(tag(paint(arm, skinPaint(C_WINGBONE)), Z_SKIN, { wing: true, flexScale: 0 }));
 
   // Four bony fingers from the wrist fanning to the trailing edge.
@@ -785,7 +786,7 @@ function buildWing(side: 1 | -1, parts: THREE.BufferGeometry[]): void {
     ];
     const g = tubeAlong(
       [[P2[0], P2[1] + 0.02, P2[2]], mid, tip],
-      [0.09, 0.064, 0.02],
+      [0.125, 0.088, 0.028],
       5, 4,
     );
     parts.push(tag(
@@ -799,7 +800,7 @@ function buildWing(side: 1 | -1, parts: THREE.BufferGeometry[]): void {
   // Hooked thumb claw at the wrist, raking forward.
   const claw = tubeAlong(
     [P2, [sd * 5.55, 1.88, 1.70], [sd * 5.45, 1.98, 2.35]],
-    [0.10, 0.06, 0.008],
+    [0.13, 0.075, 0.01],
     6, 3,
   );
   parts.push(tag(paint(claw, gradientPaint(C_HORN_DARK, C_CLAW, (_x, y) => clamp01((y - 1.4) * 1.4))), Z_CLAW, { wing: true, flexScale: 0 }));
@@ -922,8 +923,8 @@ function buildLegs(parts: THREE.BufferGeometry[]): void {
       const rj = Math.min(ctrl.length - 1, ri + 1);
       sampled.push({
         c: [p.x, p.y, p.z],
-        rx: lerpN(ctrl[ri]!.rx, ctrl[rj]!.rx, ft - ri),
-        ry: lerpN(ctrl[ri]!.ry, ctrl[rj]!.ry, ft - ri),
+        rx: lerpN(ctrl[ri]!.rx, ctrl[rj]!.rx, ft - ri) * 1.2,
+        ry: lerpN(ctrl[ri]!.ry, ctrl[rj]!.ry, ft - ri) * 1.2,
       });
     }
     const limb = smoothWeld(loft(sampled, 14, { keel: 0.045, bellyFlat: 0.10, capStart: true, capEnd: true }));
@@ -988,15 +989,15 @@ function buildLegs(parts: THREE.BufferGeometry[]): void {
       const p3: [number, number, number] = [bx + dirX * 0.40, -0.79, -6.34 - 0.57 * spec.len];
       const toe = smoothWeld(tubeAlong(
         [p0, p1, p2, p3],
-        [0.080, 0.070, 0.073, 0.060, 0.061, 0.050, 0.040],
+        [0.100, 0.088, 0.090, 0.074, 0.076, 0.062, 0.050],
         7, 3,
       ));
       parts.push(tag(paint(toe, toePaint), Z_SKIN, { leg: 1, flexScale: 0.15 }));
       addTalon(
         [p3[0], p3[1] - 0.01, p3[2] - 0.02],
         [dirX * 0.8, -0.30, -1],
-        0.44 * spec.len,
-        0.05,
+        0.52 * spec.len,
+        0.062,
         1,
       );
     }
@@ -1018,7 +1019,7 @@ function buildLegs(parts: THREE.BufferGeometry[]): void {
         [sd * 0.66, -0.92, 2.52],
         [sd * 0.62, -0.96, 2.74],
       ],
-      [0.20, 0.145, 0.115, 0.090, 0.072],
+      [0.26, 0.19, 0.15, 0.12, 0.095],
       8, 3,
     );
     parts.push(tag(paint(fore, legPaint), Z_LEG, { flexScale: 0.08 }));
@@ -1056,7 +1057,7 @@ function buildLegs(parts: THREE.BufferGeometry[]): void {
 function buildTailMace(parts: THREE.BufferGeometry[]): void {
   // Signature Horntail mace (pass 2): CHUNKY bronze club core with stout
   // cone spikes swept mostly aft — a spiked club, not a sea urchin.
-  const core = ellipsoid(0.37, 0.32, 0.58, 0, 0.05, -11.30, 0, 0.12, 0);
+  const core = ellipsoid(0.46, 0.40, 0.70, 0, 0.05, -11.30, 0, 0.12, 0);
   parts.push(tag(
     paint(core, gradientPaint(C_SPIKE_BASE, C_DORSAL, (_x, _y, z) => clamp01((-11.0 - z) * 0.8))),
     Z_SPIKE,
@@ -1074,8 +1075,8 @@ function buildTailMace(parts: THREE.BufferGeometry[]): void {
       0.05 + dn.y * 0.22,
       -11.30 + dn.z * 0.34,
     ];
-    const len = 0.48 + (dn.z < -0.8 ? 0.14 : 0);
-    const g = spike(origin, [dn.x, dn.y, dn.z], len, 0.105, 5);
+    const len = 0.62 + (dn.z < -0.8 ? 0.18 : 0);
+    const g = spike(origin, [dn.x, dn.y, dn.z], len, 0.13, 5);
     const tOf = (x: number, y: number, z: number) =>
       ((x - origin[0]) * dn.x + (y - origin[1]) * dn.y + (z - origin[2]) * dn.z) / len;
     parts.push(tag(paint(g, gradientPaint(C_SPIKE_BASE, C_SPIKE_TIP, tOf)), Z_SPIKE, { tailFlex: 1 }));
@@ -1087,7 +1088,7 @@ function dragonGeometry(): THREE.BufferGeometry {
   // Torso / neck / tail as one continuous loft, then subdivided by the
   // loft's own sections (smooth enough at orbit distance with the
   // procedural scale bump carrying surface detail).
-  const body = loft(BODY_SECTIONS, 20, { keel: 0.06, bellyFlat: 0.14, capStart: true });
+  const body = loft(BODY_SECTIONS, 20, { keel: 0.11, bellyFlat: 0.22, capStart: true });
   parts.push(tag(paint(body, skinPaint()), Z_SKIN));
   buildHead(parts);
   buildHorns(parts);
@@ -1232,8 +1233,8 @@ void main() {
     float fp = mod(uTime, 11.0);
     float fenv = 0.0;
     if (fp < 1.8) fenv = clamp(fp / 0.3, 0.0, 1.0) * max(0.0, 1.0 - max(fp - 0.35, 0.0) / 1.45);
-    float menace = pow(max(sin(uTime * 0.42 + 1.0), 0.0), 3.0) * 0.14;
-    float jawA = (0.10 + menace + fenv * 0.18) * jawW;
+    float menace = pow(max(sin(uTime * 0.42 + 1.0), 0.0), 3.0) * 0.12;
+    float jawA = (0.045 + menace + fenv * 0.20) * jawW;
     vec3 pHinge = vec3(0.0, 1.03, 5.95);
     transformed = rotX(transformed, pHinge, jawA);
     onormal = rotXN(onormal, jawA);
@@ -1369,42 +1370,44 @@ void main() {
     float dome = sf.x;
     float seam = sf.y;
     float keel = sf.w;
-    albedo *= 0.90 + 0.13 * dome * (1.0 - belly * 0.4);
-    albedo *= 0.88 + 0.22 * sf.z; // per-plate tint variation
-    albedo *= 1.0 - seam * mix(0.20 - belly * 0.08, 0.34, legF); // dark seams between plates
-    albedo *= 0.86 + 0.20 * mottle;
-    albedo *= 0.92 + 0.14 * fine;
-    albedo += vec3(0.05, 0.035, 0.015) * keel * (1.0 - belly * 0.7); // bronze keel catch
-    // Subtle sheen on plate crowns/keels, dead matte in the seams.
-    specAmt = mix(0.04, 0.13, dome) * (1.0 - belly * 0.6) + keel * 0.08 * (1.0 - belly);
-    specPow = 38.0 + 34.0 * dome + 28.0 * keel;
-    bumpScale = mix(0.06, 0.02, belly) * (0.35 + 0.65 * dome);
-    bumpScale = mix(bumpScale, 0.10 * (0.35 + 0.65 * dome), legF);
+    albedo *= 0.86 + 0.20 * dome * (1.0 - belly * 0.35);
+    albedo *= 0.84 + 0.28 * sf.z; // per-plate tint variation
+    albedo *= 1.0 - seam * mix(0.28 - belly * 0.08, 0.38, legF); // dark seams between plates
+    albedo *= 0.88 + 0.18 * mottle;
+    albedo *= 0.94 + 0.12 * fine;
+    albedo += vec3(0.07, 0.045, 0.018) * keel * (1.0 - belly * 0.55); // bronze keel catch
+    // Scale-crown sheen, matte in the seams, so plates catch the golden hour.
+    specAmt = mix(0.05, 0.22, dome) * (1.0 - belly * 0.45) + keel * 0.12 * (1.0 - belly);
+    specPow = 42.0 + 40.0 * dome + 30.0 * keel;
+    bumpScale = mix(0.09, 0.03, belly) * (0.4 + 0.6 * dome);
+    bumpScale = mix(bumpScale, 0.13 * (0.4 + 0.6 * dome), legF);
     float hgt = dome * 0.6 + keel * 0.18 - seam * 0.4;
     N = perturbNormal(vWorldPos, N, hgt, bumpScale);
   } else if (isMembrane) {
     // Weathered dark leathery membrane: wrinkle veins along the span.
     float wrinkle = vnoise(vec3(vUv.x * 2.2, vUv.y * 3.0, 3.7));
-    float vein = smoothstep(0.42, 0.5, abs(fract(vUv.x * 5.0) - 0.5));
-    albedo *= 0.70 + 0.32 * wrinkle;
-    albedo *= 1.0 - vein * 0.34;
-    albedo *= 0.88 + 0.16 * fine;
-    albedo = mix(albedo * 0.65, albedo, smoothstep(0.02, 0.16, vUv.y)); // darker leading skin
-    specAmt = 0.08;
-    specPow = 22.0;
-    N = perturbNormal(vWorldPos, N, wrinkle * 0.6 - vUv.y * 0.25, 0.30);
+    float vein = smoothstep(0.38, 0.5, abs(fract(vUv.x * 4.2) - 0.5));
+    float rib = smoothstep(0.18, 0.0, abs(fract(vUv.x * 1.05) - 0.5));
+    albedo *= 0.62 + 0.28 * wrinkle;
+    albedo *= 1.0 - vein * 0.42;
+    albedo = mix(albedo, albedo * vec3(1.15, 0.95, 0.72), rib * 0.35);
+    albedo *= 0.90 + 0.14 * fine;
+    albedo = mix(albedo * 0.55, albedo, smoothstep(0.02, 0.18, vUv.y)); // darker leading skin
+    specAmt = 0.10;
+    specPow = 24.0;
+    N = perturbNormal(vWorldPos, N, wrinkle * 0.7 - vein * 0.35 - vUv.y * 0.22, 0.38);
   } else if (isBone || isTeeth) {
     float grain = vnoise(vLocalPos * 9.0);
     albedo *= 0.90 + 0.16 * grain;
-    if (isTeeth) { specAmt = 0.7; specPow = 70.0; }
-    else { specAmt = 0.22; specPow = 44.0; }
+    if (isTeeth) { specAmt = 0.55; specPow = 64.0; }
+    else { specAmt = 0.32; specPow = 48.0; }
   } else if (isClaw) {
     albedo *= 0.88 + 0.20 * fine;
     specAmt = 0.9;
     specPow = 80.0;
   } else if (isEye) {
     float pulse = 0.92 + 0.08 * sin(uTime * 2.3);
-    emissive = albedo * 1.55 * pulse;
+    emissive = albedo * 2.15 * pulse;
     albedo = vec3(0.04, 0.02, 0.0);
     specAmt = 0.5;
     specPow = 90.0;
@@ -1428,19 +1431,20 @@ void main() {
   vec3 hemi = mix(vec3(0.16, 0.13, 0.09), vec3(0.34, 0.38, 0.46), N.y * 0.5 + 0.5);
   vec3 H = normalize(L + V);
   float spec = pow(max(dot(N, H), 0.0), specPow) * specAmt;
-  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-  vec3 rimCol = vec3(0.95, 0.62, 0.34) * fres * (0.035 + 0.09 * max(ndlRaw, 0.0));
+  float fres = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+  vec3 rimCol = vec3(1.05, 0.68, 0.36) * fres * (0.10 + 0.22 * max(ndlRaw, 0.0) + 0.08);
 
-  vec3 col = albedo * (hemi * 0.85 + sunCol * wrap * 1.12) + sunCol * spec * 1.1 + rimCol;
+  vec3 col = albedo * (hemi * 0.95 + sunCol * wrap * 1.18) + sunCol * spec * 1.25 + rimCol;
 
   if (isMembrane) {
     // Thin-membrane sunset transmission: looking sunward through the
-    // wing lights it amber from behind, tasselled by the wrinkle noise.
+    // wing lights it amber from behind, with veins left dark.
     vec3 viewRay = normalize(vWorldPos - cameraPosition);
-    float back = pow(clamp((dot(viewRay, L) - 0.42) / 0.58, 0.0, 1.0), 3.0);
-    float glow = back * (0.55 + 0.45 * vnoise(vec3(vUv.x * 1.6, vUv.y * 2.0, 8.1)));
-    col += vec3(0.88, 0.38, 0.10) * glow * 0.18;
-    col += vec3(0.9, 0.45, 0.14) * wrap * 0.04;
+    float back = pow(clamp((dot(viewRay, L) - 0.28) / 0.72, 0.0, 1.0), 2.2);
+    float glow = back * (0.62 + 0.38 * vnoise(vec3(vUv.x * 1.6, vUv.y * 2.0, 8.1)));
+    float veinDark = smoothstep(0.38, 0.5, abs(fract(vUv.x * 4.2) - 0.5));
+    col += vec3(0.95, 0.42, 0.12) * glow * (0.55 - veinDark * 0.28);
+    col += vec3(0.9, 0.45, 0.14) * wrap * 0.06;
   }
   col += emissive;
 
