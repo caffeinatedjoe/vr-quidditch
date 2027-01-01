@@ -158,8 +158,12 @@ function broomParts(): Part[] {
   bind.translate(0, 0, -0.78);
   parts.push({ geo: bind, hex: 0x4a2f1c, shade: 1.0, abs: true });
   // Head (mostly hood-shadowed face under the hood cone).
-  const head = new THREE.SphereGeometry(0.095, 7, 5);
-  head.translate(0, 0.68, 0.36);
+  const neck = new THREE.CylinderGeometry(0.038, 0.046, 0.09, 6);
+  neck.translate(0, 0.60, 0.30);
+  parts.push({ geo: neck, hex: 0xc99b78, shade: 0.92, abs: true });
+  const head = new THREE.SphereGeometry(0.102, 8, 6);
+  head.scale(0.92, 1.08, 0.9);
+  head.translate(0, 0.70, 0.37);
   parts.push({ geo: head, hex: 0xc99b78, shade: 1.0, abs: true });
   // Gloved hands gripping the shaft.
   for (const sgn of [-1, 1] as const) {

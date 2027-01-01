@@ -78,27 +78,27 @@ function tintGeo(geo: THREE.BufferGeometry, shade: number): THREE.BufferGeometry
 // front. 9 triangles total vs Pass 2's 16, funding the denser pack.
 // tintGeo shades hem→apex; the GPU shader bobs upper verts (hood).
 function spectatorGeometry(): THREE.BufferGeometry {
-  // Pass 5: hand-built 4-sided apex fan (4 tris) replaces the
-  // 5-sided ConeGeometry (10 tris incl. 5 apex degenerates counted
-  // by renderer.info) — the 0.78 m hood reads identically at the
-  // 30-90 m crowd distance. ~40% fewer crowd triangles.
-  const fanPos: number[] = [0, 0.78, 0];
+  // Same 4-tri robe budget as before, with a wider shoulder span so
+  // the packed crowd reads as seated figures rather than pins.
+  const fanPos: number[] = [0, 0.80, 0];
   const fanIdx: number[] = [];
   for (let k = 0; k < 4; k++) {
     const a2 = (k / 4) * Math.PI * 2 + Math.PI / 4;
-    fanPos.push(Math.cos(a2) * 0.24, 0, Math.sin(a2) * 0.24);
+    const sx = k === 1 || k === 3 ? 0.30 : 0.22;
+    const sz = k === 0 || k === 2 ? 0.26 : 0.20;
+    fanPos.push(Math.cos(a2) * sx, 0, Math.sin(a2) * sz);
   }
   for (let k = 0; k < 4; k++) fanIdx.push(0, 1 + ((k + 1) % 4), 1 + k);
   const robe = new THREE.BufferGeometry();
   robe.setAttribute('position', new THREE.BufferAttribute(new Float32Array(fanPos), 3));
   robe.setIndex(fanIdx);
   robe.computeVertexNormals();
-  const head = new THREE.TetrahedronGeometry(0.12);
+  const head = new THREE.TetrahedronGeometry(0.125);
   head.rotateX(0.5);
-  head.translate(0, 0.72, 0.055);
+  head.translate(0, 0.74, 0.055);
   return mergeParts([
     tintGeo(robe, 0.95),
-    tintGeo(head, 1.18),
+    tintGeo(head, 1.22),
   ]);
 }
 

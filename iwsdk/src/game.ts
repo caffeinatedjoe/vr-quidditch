@@ -136,7 +136,9 @@ import {
 } from './bludger-ai.js';
 import type { BludgerState } from './bludger-ai.js';
 import { buildBludgerPair } from './bludger.js';
-import { buildAiPlayers } from './ai-players.js';
+import { buildAiPlayers, flyerPosition, PLAYER_COUNT } from './ai-players.js';
+import { buildContactShadows } from './contact-shadows.js';
+import type { ContactShadows } from './contact-shadows.js';
 import { createAudio } from './audio.js';
 import { GameState } from './game-component.js';
 
@@ -202,6 +204,14 @@ export class QuidditchSystem extends createSystem({}) {
   private aiPlayers: ReturnType<typeof buildAiPlayers> | null = null;
   private pitchVisual: PitchVisual | null = null;
   private atmosphere: AtmosphereVisual | null = null;
+  private contactShadows: ContactShadows | null = null;
+  private shadowBludgerX = [0, 0];
+  private shadowBludgerY = [0, 0];
+  private shadowBludgerZ = [0, 0];
+  private shadowRiderX = [0, 0, 0, 0];
+  private shadowRiderY = [0, 0, 0, 0];
+  private shadowRiderZ = [0, 0, 0, 0];
+  private shadowRiderPos = { x: 0, y: 0, z: 0 };
 
   // ?perf=1 head-locked FPS overlay (off unless requested).
   private perfEnabled = false;
@@ -419,6 +429,9 @@ export class QuidditchSystem extends createSystem({}) {
     this.aiPlayers = buildAiPlayers();
     this.aiPlayers.group.visible = !this.viewMode;
     this.sceneRef.add(this.aiPlayers.group);
+
+    this.contactShadows = buildContactShadows(this.sceneRef);
+    this.contactShadows.mesh.visible = !this.viewMode;
 
     // Panels (meshes extracted into the unified camera-FX mesh below).
     this.caughtPanel = createCaughtPanel();
@@ -1747,6 +1760,36 @@ export class QuidditchSystem extends createSystem({}) {
     }
 
     if (this.aiPlayers && !this.viewMode) this.aiPlayers.update(this.simTime);
+
+    if (this.contactShadows && !this.viewMode) {
+      for (let bi = 0; bi < this.bludgers.length; bi++) {
+        const b = this.bludgers[bi]!;
+        this.shadowBludgerX[bi] = b.pos.x;
+        this.shadowBludgerY[bi] = b.pos.y;
+        this.shadowBludgerZ[bi] = b.pos.z;
+      }
+      for (let i = 0; i < PLAYER_COUNT; i++) {
+        flyerPosition(i, this.simTime, this.shadowRiderPos);
+        this.shadowRiderX[i] = this.shadowRiderPos.x;
+        this.shadowRiderY[i] = this.shadowRiderPos.y;
+        this.shadowRiderZ[i] = this.shadowRiderPos.z;
+      }
+      this.contactShadows.update({
+        playerX: this.rig.position.x,
+        playerY: this.rig.position.y + 0.9,
+        playerZ: this.rig.position.z,
+        snitchX: this.snitch.pos.x,
+        snitchY: this.snitch.pos.y,
+        snitchZ: this.snitch.pos.z,
+        snitchVisible: this.snitchAlive,
+        bludgerX: this.shadowBludgerX,
+        bludgerY: this.shadowBludgerY,
+        bludgerZ: this.shadowBludgerZ,
+        riderX: this.shadowRiderX,
+        riderY: this.shadowRiderY,
+        riderZ: this.shadowRiderZ,
+      });
+    }
 
 
     const vig =

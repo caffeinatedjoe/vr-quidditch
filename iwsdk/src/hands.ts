@@ -34,15 +34,15 @@ export function createHandMaterial(): THREE.MeshPhysicalMaterial {
   // translucency plus the fresnel rim below reads the same at a fraction
   // of the cost.
   const material = new THREE.MeshPhysicalMaterial({
-    color: 0xd7e6f5,
+    color: 0xe2b896,
     metalness: 0,
-    roughness: 0.22,
+    roughness: 0.48,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.62,
     depthWrite: false,
     side: THREE.DoubleSide,
-    emissive: 0x7fb2e0,
-    emissiveIntensity: 0.12,
+    emissive: 0x6a3d2c,
+    emissiveIntensity: 0.08,
   });
   // Fresnel rim glow: add a view-angle rim term to the emissive colour
   // so edges glow pale blue like the Quest home hands.
@@ -73,7 +73,7 @@ export function createHandMaterial(): THREE.MeshPhysicalMaterial {
           '  vec3 hn = normalize(vHandNormal);',
           '  vec3 hv = normalize(vHandViewDir);',
           '  float fresnel = pow(1.0 - abs(dot(hn, hv)), 2.5);',
-          '  totalEmissiveRadiance += vec3(0.45, 0.65, 0.9) * fresnel * 0.55;',
+          '  totalEmissiveRadiance += vec3(0.92, 0.72, 0.58) * fresnel * 0.38;',
           '}',
         ].join('\n')
       );
