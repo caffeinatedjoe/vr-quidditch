@@ -141,7 +141,7 @@ async function applyHdriSky(
       depthWrite: false,
     });
     skyMatOut.mat = skyMat;
-    const skyGeo = new THREE.SphereGeometry(420, 20, 10);
+    const skyGeo = new THREE.SphereGeometry(1600, 20, 10);
     const sky = new THREE.Mesh(skyGeo, skyMat);
     sky.rotation.y = 0.157;
     sky.renderOrder = -10;
@@ -1054,7 +1054,7 @@ function bakeVertexAO(geo: THREE.BufferGeometry, mode: 'box' | 'apron'): void {
 function makeSkyDome() {
   const uTime = { value: 0 };
   timeUniforms.push(uTime);
-  const geo = new THREE.SphereGeometry(420, 32, 16);
+  const geo = new THREE.SphereGeometry(1600, 32, 16);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
