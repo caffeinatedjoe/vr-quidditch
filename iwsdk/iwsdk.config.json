@@ -22,7 +22,7 @@
     "render": {
       "fov": 70,
       "near": 0.05,
-      "far": 1800,
+      "far": 2800,
       "camera": {
         "position": [
           0,
