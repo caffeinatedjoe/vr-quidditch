@@ -19,6 +19,7 @@ export type VistaVisual = {
   cyclorama: Mesh;
   canopy: Mesh;
   trees: Mesh;
+  setNightLook: (horizon: number, night: number, fog: number) => void;
   update: (time: number) => void;
 };
 
@@ -466,13 +467,17 @@ function buildCyclorama(scene: Scene, macro: THREE.Texture | null, backdrop: THR
   });
   // Feet take the same fog as the ridge. Peaks keep a lighter haze,
   // because full fog at the ring distance washes the skyline out.
+  const cycloNight = { value: 0 };
+  const cycloHorizon = { value: new THREE.Color(1, 1, 1) };
   cycloMat.onBeforeCompile = (shader) => {
     shader.uniforms.uMacro = { value: macro };
+    shader.uniforms.uNight = cycloNight;
+    shader.uniforms.uHorizon = cycloHorizon;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vCycloWorld;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvCycloWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCycloWorld;\nuniform sampler2D uMacro;')
+          .replace('#include <common>', '#include <common>\nvarying vec3 vCycloWorld;\nuniform sampler2D uMacro;\nuniform float uNight;\nuniform vec3 uHorizon;')
       .replace(
         '#include <map_fragment>',
         [
@@ -488,6 +493,9 @@ function buildCyclorama(scene: Scene, macro: THREE.Texture | null, backdrop: THR
           '  vec2 mUv = (radial * 860.0 + 1200.0) / 2400.0;',
           '  vec3 ground = texture2D(uMacro, mUv).rgb;',
           '  diffuseColor.rgb = mix(diffuseColor.rgb, ground, foot * 0.82);',
+          '  float luma = dot(diffuseColor.rgb, vec3(0.30, 0.50, 0.20));',
+          '  vec3 nightHill = vec3(luma) * uHorizon * vec3(0.72, 0.80, 1.05);',
+          '  diffuseColor.rgb = mix(diffuseColor.rgb, nightHill, uNight);',
           '}',
         ].join('\n'),
       )
@@ -504,7 +512,9 @@ function buildCyclorama(scene: Scene, macro: THREE.Texture | null, backdrop: THR
         ].join('\n'),
       );
   };
-  cycloMat.customProgramCacheKey = () => 'quest-cyclo-foot-fog-v4';
+  cycloMat.customProgramCacheKey = () => 'quest-cyclo-night-v5';
+  cycloMat.userData.night = cycloNight;
+  cycloMat.userData.horizon = cycloHorizon;
   const mesh = new THREE.Mesh(geo, cycloMat);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
@@ -526,21 +536,25 @@ export function buildVista(scene: Scene, sunDir: THREE.Vector3): VistaVisual {
     side: THREE.DoubleSide,
   });
   treeMat.color = new THREE.Color(1.04, 1.06, 0.98);
+  const treeHaze = { value: new THREE.Color(0.227, 0.322, 0.220) };
   // Distant conifers sit on the hazed ridge. Match that haze so a dark
   // tree line does not redraw the seam the terrain just dissolved.
   treeMat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <fog_fragment>',
-      [
+    shader.uniforms.uTreeHaze = treeHaze;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uTreeHaze;')
+      .replace(
         '#include <fog_fragment>',
-        '#ifdef USE_FOG',
-        'float treeHaze = smoothstep(480.0, 760.0, vFogDepth);',
-        'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.227, 0.322, 0.220), treeHaze * 0.45);',
-        '#endif',
-      ].join('\n'),
-    );
+        [
+          '#include <fog_fragment>',
+          '#ifdef USE_FOG',
+          'float treeHaze = smoothstep(480.0, 760.0, vFogDepth);',
+          'gl_FragColor.rgb = mix(gl_FragColor.rgb, uTreeHaze, treeHaze * 0.45);',
+          '#endif',
+        ].join('\n'),
+      );
   };
-  treeMat.customProgramCacheKey = () => 'quest-tree-horizon-haze-v14';
+  treeMat.customProgramCacheKey = () => 'quest-tree-horizon-haze-v15';
   // Pass 5: ONE instanced draw for all conifers. Spruce spots reuse
   // the pine geometry slimmed/tallened per-instance (at 80 m+ the
   // pine/spruce distinction is silhouette-subtle; density is kept).
@@ -580,11 +594,25 @@ export function buildVista(scene: Scene, sunDir: THREE.Vector3): VistaVisual {
   mergedTrees.name = 'ForestCanopy';
   scene.remove(trees);
   scene.add(mergedTrees);
+  const dayTreeHaze = new THREE.Color(0.227, 0.322, 0.220);
+  const fogTint = new THREE.Color();
   return {
     terrain,
     cyclorama,
     canopy: mergedTrees,
     trees: mergedTrees,
+    setNightLook(horizonHex: number, night: number, fogHex: number) {
+      const cycloMatLive = cyclorama.material as THREE.MeshBasicMaterial;
+      const liveHorizon = cycloMatLive.userData.horizon as { value: THREE.Color };
+      const liveNight = cycloMatLive.userData.night as { value: number };
+      liveHorizon.value.setHex(horizonHex);
+      liveNight.value = night;
+      cycloMatLive.color.setHex(horizonHex);
+      terrain.horizon.value.setHex(horizonHex);
+      terrain.night.value = night;
+      fogTint.setHex(fogHex);
+      treeHaze.value.copy(dayTreeHaze).lerp(fogTint, night);
+    },
     update(time: number) {
       terrain.update(time);
     },

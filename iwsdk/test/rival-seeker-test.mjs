@@ -97,10 +97,20 @@ const rng = (() => {
 }
 
 check("sky name dusk", S.skyMoodByName("dusk") === S.SKY_DUSK);
+check("sky name night", S.skyMoodByName("night") === S.SKY_NIGHT);
 check("sky name overcast", S.skyMoodByName("overcast") === S.SKY_OVERCAST);
 check("sky cycle wraps", S.nextSkyMood(S.SKY_OVERCAST) === S.SKY_GOLDEN);
 check("golden mood keeps the long haze", S.skyMoodAt(0).fogNear === 400 && S.skyMoodAt(0).fogFar === 1280);
-check("overcast pulls fog in", S.skyMoodAt(2).fogNear < S.skyMoodAt(0).fogNear);
+check("overcast pulls fog in", S.skyMoodAt(S.SKY_OVERCAST).fogNear < S.skyMoodAt(0).fogNear);
+check("night is darker than dusk", S.skyMoodAt(S.SKY_NIGHT).exposure < S.skyMoodAt(S.SKY_DUSK).exposure);
+check("night horizon is darker than the day horizon", S.skyMoodAt(S.SKY_NIGHT).horizon < S.skyMoodAt(0).horizon);
+check("sky blend lasts long enough to read as dusk", S.SKY_BLEND_SEC >= 6);
+{
+  const mid = S.blendSkyMood(S.skyMoodAt(S.SKY_GOLDEN), S.skyMoodAt(S.SKY_NIGHT), 0.5);
+  check("halfway blend sits between day and night exposure",
+    mid.exposure < S.skyMoodAt(S.SKY_GOLDEN).exposure && mid.exposure > S.skyMoodAt(S.SKY_NIGHT).exposure);
+  check("halfway blend is partway into night", mid.night > 0.2 && mid.night < 0.8);
+}
 check("haze is off near the grass", altitudeHazeAmount(2) === 0);
 check("haze is full high above the stands", altitudeHazeAmount(24) === 1);
 check("haze rises through the climb", altitudeHazeAmount(13) > 0.2 && altitudeHazeAmount(13) < 0.9);

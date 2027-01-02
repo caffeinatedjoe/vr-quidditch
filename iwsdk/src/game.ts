@@ -159,7 +159,7 @@ import { buildHeightHaze } from './height-haze.js';
 import type { HeightHaze } from './height-haze.js';
 import { buildScoreboard } from './scoreboard.js';
 import { buildCastleSmoke } from './castle-smoke.js';
-import { nextSkyMood, skyMoodByName, SKY_GOLDEN } from './sky-mood.js';
+import { nextSkyMood, skyMoodByName, SKY_GOLDEN, SKY_MOOD_COUNT } from './sky-mood.js';
 import { quafflePosition } from './ai-players-math.js';
 
 const SIDES = ['left', 'right'] as const;
@@ -438,7 +438,7 @@ export class QuidditchSystem extends createSystem({}) {
     }
 
     this.pitchVisual = buildPitch(this.sceneRef, this.rendererRef);
-    this.pitchVisual.setSkyMood(this.skyMood);
+    this.pitchVisual.setSkyMood(this.skyMood, true);
     this.atmosphere = buildAtmosphere(SUN_DIR);
     this.atmosphere.attach(this.cameraRef);
     this.airMotes = buildAirMotes(this.sceneRef);
@@ -1334,7 +1334,14 @@ export class QuidditchSystem extends createSystem({}) {
   update(delta: number): void {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     this.simTime += dt;
-    this.pitchVisual?.update(this.simTime);
+    if (this.stateEntity && !this.skyLocked) {
+      const requested = this.stateEntity.getValue(GameState, 'skyMood') as number;
+      if (requested !== this.skyMood && requested >= 0 && requested < SKY_MOOD_COUNT) {
+        this.skyMood = requested;
+        this.pitchVisual?.setSkyMood(this.skyMood);
+      }
+    }
+    this.pitchVisual?.update(this.simTime, dt);
     if (dt > 0) this.fpsEmaMs += (dt * 1000 - this.fpsEmaMs) * 0.05;
     if (this.slowTimer > 0) this.slowTimer -= dt;
     const presenting = this.world.session != null;

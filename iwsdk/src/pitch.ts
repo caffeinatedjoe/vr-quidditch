@@ -26,7 +26,7 @@ import type { CrowdVisual } from './crowd.js';
 import { buildDragon } from './dragon.js';
 import type { DragonVisual } from './dragon.js';
 import { buildTowerFlameGeo } from './flame-geo.js';
-import { skyMoodAt, type SkyMood } from './sky-mood.js';
+import { blendSkyMood, skyMoodAt, SKY_BLEND_SEC, type SkyMood } from './sky-mood.js';
 
 export const PITCH_LENGTH = 120; // long axis (x), metres
 export const PITCH_WIDTH = 45; // short axis (z), metres
@@ -126,7 +126,7 @@ function makeEnvEquirectCanvas(): HTMLCanvasElement {
 async function applyHdriSky(
   scene: Scene,
   renderer: THREE.WebGLRenderer,
-  skyMatOut: { mat: THREE.MeshBasicMaterial | null },
+  skyMatOut: { mat: THREE.MeshBasicMaterial | null; night: { value: number } },
 ): Promise<void> {
   void renderer;
   try {
@@ -140,6 +140,28 @@ async function applyHdriSky(
       fog: false,
       depthWrite: false,
     });
+    // The photo is a sunset. Night has to replace that glow, not only
+    // darken it, or the horizon stays orange after the lights go down.
+    skyMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uNight = skyMatOut.night;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkyDir = position;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;\nuniform float uNight;')
+        .replace(
+          '#include <tonemapping_fragment>',
+          [
+            '{',
+            '  float up = clamp(normalize(vSkyDir).y, 0.0, 1.0);',
+            '  vec3 nightSky = mix(vec3(0.035, 0.05, 0.09), vec3(0.09, 0.13, 0.24), up);',
+            '  gl_FragColor.rgb = mix(gl_FragColor.rgb, nightSky, uNight);',
+            '}',
+            '#include <tonemapping_fragment>',
+          ].join('\n'),
+        );
+    };
+    skyMat.customProgramCacheKey = () => 'quest-hdri-night-v1';
     skyMatOut.mat = skyMat;
     const skyGeo = new THREE.SphereGeometry(1600, 20, 10);
     const sky = new THREE.Mesh(skyGeo, skyMat);
@@ -177,16 +199,71 @@ function bakeHdriEnvironment(scene: Scene, renderer: THREE.WebGLRenderer, sky: T
   });
 }
 
-function buildCloudLayer(scene: Scene): { uCloudAmt: { value: number } } {
+function buildNightStars(scene: Scene): { opacity: { value: number }; update: (time: number) => void } {
+  const count = 280;
+  const pos = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const u = ((i * 47) % 1000) / 1000;
+    const v = ((i * 91) % 1000) / 1000;
+    const theta = u * Math.PI * 2;
+    const y = 0.18 + v * 0.78;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    pos[i * 3] = Math.cos(theta) * r * 1500;
+    pos[i * 3 + 1] = y * 1500;
+    pos[i * 3 + 2] = Math.sin(theta) * r * 1500;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const opacity = { value: 0 };
+  const uTime = { value: 0 };
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    uniforms: { uOpacity: opacity, uTime },
+    vertexShader: [
+      'void main() {',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  gl_PointSize = 2.2;',
+      '  gl_Position = projectionMatrix * mv;',
+      '}',
+    ].join('\n'),
+    fragmentShader: [
+      'uniform float uOpacity;',
+      'uniform float uTime;',
+      'void main() {',
+      '  vec2 c = gl_PointCoord * 2.0 - 1.0;',
+      '  if (dot(c, c) > 1.0) discard;',
+      '  float twinkle = 0.65 + 0.35 * sin(uTime * 1.7 + gl_FragCoord.x * 0.05);',
+      '  gl_FragColor = vec4(0.86, 0.90, 1.0, uOpacity * twinkle);',
+      '}',
+    ].join('\n'),
+  });
+  const points = new THREE.Points(geo, mat);
+  points.name = 'NightStars';
+  points.frustumCulled = false;
+  points.renderOrder = -8;
+  scene.add(points);
+  return {
+    opacity,
+    update(time: number) {
+      uTime.value = time;
+      points.visible = opacity.value > 0.02;
+    },
+  };
+}
+
+function buildCloudLayer(scene: Scene): { uCloudAmt: { value: number }; uNight: { value: number } } {
   const uTime = { value: 0 };
   const uCloudAmt = { value: 0.28 };
+  const uNight = { value: 0 };
   timeUniforms.push(uTime);
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.BackSide,
     fog: false,
-    uniforms: { uTime, uCloudAmt },
+    uniforms: { uTime, uCloudAmt, uNight },
     vertexShader: [
       'varying vec3 vPos;',
       'void main() {',
@@ -197,6 +274,7 @@ function buildCloudLayer(scene: Scene): { uCloudAmt: { value: number } } {
     fragmentShader: [
       'uniform float uTime;',
       'uniform float uCloudAmt;',
+      'uniform float uNight;',
       'varying vec3 vPos;',
       'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
       'float noise(vec2 p){',
@@ -212,6 +290,7 @@ function buildCloudLayer(scene: Scene): { uCloudAmt: { value: number } } {
       '  n += 0.5 * noise(uv * 7.1 - vec2(uTime * 0.008, uTime * 0.004));',
       '  float clouds = smoothstep(0.62, 0.92, n) * smoothstep(0.06, 0.28, d.y);',
       '  vec3 col = mix(vec3(0.78, 0.74, 0.70), vec3(0.96, 0.90, 0.78), d.y);',
+      '  col = mix(col, vec3(0.10, 0.13, 0.20), uNight);',
       '  gl_FragColor = vec4(col, clouds * uCloudAmt);',
       '}',
     ].join('\n'),
@@ -226,7 +305,7 @@ function buildCloudLayer(scene: Scene): { uCloudAmt: { value: number } } {
   mesh.name = 'DriftClouds';
   scene.add(mesh);
   freezeStaticTree(mesh);
-  return { uCloudAmt };
+  return { uCloudAmt, uNight };
 }
 
 function bakeGoldenHourEnvironment(scene: Scene, renderer: THREE.WebGLRenderer): void {
@@ -2006,9 +2085,9 @@ export type PitchVisual = {
   crowd: CrowdVisual;
   dragon: DragonVisual;
   skyMood: number;
-  setSkyMood: (id: number) => void;
+  setSkyMood: (id: number, instant?: boolean) => void;
   setAltitudeFog: (altitudeM: number) => void;
-  update: (time: number) => void;
+  update: (time: number, dt?: number) => void;
 };
 
 // Carmack hygiene (Pass 5): freeze static subtrees so the per-frame
@@ -2141,7 +2220,10 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   scene.add(sun);
 
   bakeGoldenHourEnvironment(scene, renderer);
-  const skyHolder: { mat: THREE.MeshBasicMaterial | null } = { mat: null };
+  const skyHolder: { mat: THREE.MeshBasicMaterial | null; night: { value: number } } = {
+    mat: null,
+    night: { value: 0 },
+  };
   void applyHdriSky(scene, renderer, skyHolder);
   const clouds = buildCloudLayer(scene);
 
@@ -2322,7 +2404,13 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
   freezeStaticTree(castle.group);
   let skyMood = 0;
   let moodFogNear = 400;
+  let shownMood = skyMoodAt(0);
+  let blendFrom = shownMood;
+  let blendTo = shownMood;
+  let blendT = 1;
+  const stars = buildNightStars(scene);
   const applyMood = (mood: SkyMood) => {
+    shownMood = mood;
     skyMood = mood.id;
     moodFogNear = mood.fogNear;
     const fog = scene.fog as THREE.Fog;
@@ -2339,17 +2427,41 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
     const gain = towers.flameMat.uniforms['uGain'];
     if (gain) gain.value = mood.flameGain;
     clouds.uCloudAmt.value = mood.cloudAmt;
+    clouds.uNight.value = mood.night;
     if (skyHolder.mat) skyHolder.mat.color.setHex(mood.skyTint);
     const trimMat = trimMesh.material as THREE.MeshLambertMaterial;
     trimMat.emissiveIntensity = 0.15 * mood.windowBoost;
+    vista.setNightLook(mood.horizon, mood.night, mood.fog);
+    const mistMat = vista.terrain.mist.material as THREE.MeshBasicMaterial;
+    mistMat.color.setHex(0xe9e0d0).lerp(new THREE.Color(mood.fog), mood.night);
+    const dragonMat = dragon.mesh.material as THREE.ShaderMaterial;
+    const fogUniform = dragonMat.uniforms['uFogColor'];
+    if (fogUniform) (fogUniform.value as THREE.Color).setHex(mood.fog);
+    const fogNear = dragonMat.uniforms['uFogNear'];
+    const fogFar = dragonMat.uniforms['uFogFar'];
+    if (fogNear) fogNear.value = mood.fogNear;
+    if (fogFar) fogFar.value = mood.fogFar;
+    skyHolder.night.value = mood.night;
+    scene.environmentIntensity = 1.05 * (1 - mood.night * 0.78);
+    stars.opacity.value = mood.night;
   };
   applyMood(skyMoodAt(0));
 
   return {
     field, hoops, stands, towers: { flames: towers.flames }, vista, castle, crowd, dragon,
     get skyMood() { return skyMood; },
-    setSkyMood(id: number) {
-      applyMood(skyMoodAt(id));
+    setSkyMood(id: number, instant = false) {
+      const next = skyMoodAt(id);
+      if (instant) {
+        blendFrom = next;
+        blendTo = next;
+        blendT = 1;
+        applyMood(next);
+        return;
+      }
+      blendFrom = shownMood;
+      blendTo = next;
+      blendT = 0;
     },
     setAltitudeFog(altitudeM: number) {
       const fog = scene.fog as THREE.Fog | null;
@@ -2358,15 +2470,18 @@ export function buildPitch(scene: Scene, renderer: THREE.WebGLRenderer): PitchVi
       const lift = Math.max(0, Math.min(1, (altitudeM - 7) / 14));
       fog.near = moodFogNear - lift * 90;
     },
-    update(time: number) {
+    update(time: number, dt = 0) {
       for (let i = 0; i < timeUniforms.length; i++) timeUniforms[i]!.value = time;
       crowd.update(time);
       dragon.update(time);
       vista.update(time);
-      if (skyHolder.mat) {
-        const mood = skyMoodAt(skyMood);
-        if (skyHolder.mat.color.getHex() !== mood.skyTint) skyHolder.mat.color.setHex(mood.skyTint);
+      if (blendT < 1) {
+        blendT = Math.min(1, blendT + Math.max(0, dt) / SKY_BLEND_SEC);
+        applyMood(blendSkyMood(blendFrom, blendTo, blendT));
+      } else if (skyHolder.mat) {
+        if (skyHolder.mat.color.getHex() !== shownMood.skyTint) skyHolder.mat.color.setHex(shownMood.skyTint);
       }
+      stars.update(time);
     },
   };
 }
