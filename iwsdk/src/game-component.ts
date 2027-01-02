@@ -37,7 +37,7 @@ export const GameState = createComponent('GameState', {
   rivalWins: { type: Types.Int32, default: 0 },
   homeScore: { type: Types.Int32, default: 0 },
   awayScore: { type: Types.Int32, default: 0 },
-  // 0 golden hour, 1 dusk, 2 overcast Highlands.
+  // 0 golden hour, 1 dusk, 2 night, 3 overcast Highlands.
   skyMood: { type: Types.Int32, default: 0 },
   altitudeHaze: { type: Types.Float32, default: 0 },
 });

@@ -171,6 +171,8 @@ export type TerrainVisual = {
   mesh: Mesh;
   water: Mesh;
   mist: Mesh;
+  horizon: { value: THREE.Color };
+  night: { value: number };
   update: (time: number) => void;
 };
 
@@ -683,6 +685,8 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3, backdrop: THRE
   // Grass ships normal + roughness only. Close-up colour breakup comes
   // from the roughness map so the meadow is not a flat macro wash.
   const grassMaps = pbrMaps('grass', 96, false, { albedo: false });
+  const horizon = { value: new THREE.Color(1, 1, 1) };
+  const night = { value: 0 };
   const detailNormal = grassMaps.normalMap;
   const grassRough = grassMaps.roughnessMap;
   const terrainMat = new THREE.MeshLambertMaterial({
@@ -698,10 +702,12 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3, backdrop: THRE
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvDetailUv = uv;\nvGroundR = length(position.xz);')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.uniforms['uCyclo'] = { value: backdrop };
+    shader.uniforms['uHorizon'] = horizon;
+    shader.uniforms['uNight'] = night;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec2 vDetailUv;\nvarying float vGroundR;\nvarying vec3 vWorldPos;\nuniform sampler2D uRoughMap;\nuniform sampler2D uCyclo;',
+        '#include <common>\nvarying vec2 vDetailUv;\nvarying float vGroundR;\nvarying vec3 vWorldPos;\nuniform sampler2D uRoughMap;\nuniform sampler2D uCyclo;\nuniform vec3 uHorizon;\nuniform float uNight;',
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -784,7 +790,9 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3, backdrop: THRE
           '      float atlasV = ring == 0 ? vBand * 0.5 : 0.5 + vBand * 0.5;',
           '      vec4 sampleC = texture2D(uCyclo, vec2(u, atlasV));',
           '      if (sampleC.a < 0.5) continue;',
-          '      painted = sampleC.rgb;',
+          '      painted = sampleC.rgb * uHorizon;',
+          '      float nightLuma = dot(painted, vec3(0.30, 0.50, 0.20));',
+          '      painted = mix(painted, vec3(nightLuma) * uHorizon * vec3(0.72, 0.80, 1.05), uNight);',
           '      paintedA = 1.0;',
           '      localV = vBand;',
           '      hitDepth = -(viewMatrix * vec4(hit, 1.0)).z;',
@@ -828,7 +836,7 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3, backdrop: THRE
         ].join('\n'),
       );
   };
-  terrainMat.customProgramCacheKey = () => 'quest-terrain-detail-v85';
+  terrainMat.customProgramCacheKey = () => 'quest-terrain-detail-v86';
   // Keep the meadow olive under the golden-hour sun instead of bleaching lime.
   terrainMat.color = new THREE.Color(1.02, 1.04, 0.96);
   const mesh = new THREE.Mesh(merged, terrainMat);
@@ -866,6 +874,8 @@ export function buildTerrain(scene: Scene, sunDir: THREE.Vector3, backdrop: THRE
     mesh,
     water,
     mist,
+    horizon,
+    night,
     update(time: number) {
       // Slow ripple drift on the loch + gentle mist breathing.
       if (waterNormal) {

@@ -1272,6 +1272,8 @@ uniform float uTime;
 uniform float uPuff;
 uniform vec3 uSunDir;
 uniform vec3 uFogColor;
+uniform float uFogNear;
+uniform float uFogFar;
 varying vec3 vColor;
 varying vec3 vNormalW;
 varying vec3 vWorldPos;
@@ -1469,7 +1471,7 @@ void main() {
 
   // Scene fog (linear 400..1280) matched manually for the custom shader.
   float dist = distance(cameraPosition, vWorldPos);
-  float fogF = clamp((dist - 400.0) / (1280.0 - 400.0), 0.0, 1.0);
+  float fogF = clamp((dist - uFogNear) / max(uFogFar - uFogNear, 1.0), 0.0, 1.0);
   col = mix(col, uFogColor, fogF);
 
   gl_FragColor = vec4(col, 1.0);
@@ -1487,6 +1489,8 @@ function makeDragonMaterial(sunDir: THREE.Vector3, flamePuff: { value: number })
       uPuff: flamePuff,
       uSunDir: { value: sunDir.clone().normalize() },
       uFogColor: { value: new THREE.Color(0x8d9d7c) },
+      uFogNear: { value: 400 },
+      uFogFar: { value: 1280 },
     },
     vertexColors: true,
     side: THREE.DoubleSide,
