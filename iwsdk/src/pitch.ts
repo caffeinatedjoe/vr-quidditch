@@ -725,11 +725,17 @@ function makeClothMaterial(
           '  vClothMode = aMode;',
           '  if (aMode > 0.5) {',
           '    float flap = 1.0 - uv.y;',
+          '    float free = flap * flap;',
           '    float phase = position.x * 0.11 + position.z * 0.07;',
-          '    float w1 = sin(uTime * 1.35 + phase + flap * 3.6 + uv.x * 1.7);',
-          '    float w2 = sin(uTime * 0.82 + phase * 1.37 + uv.x * 4.0);',
-          '    transformed += aDirW * (aData.y * flap * (w1 * 0.85 + w2 * 0.35));',
-          '    transformed += objectNormal * (aData.z * flap * sin(uTime * 1.05 + phase + flap * 2.4) * 0.55);',
+          // Low breeze: a slow sway, plus a softer ripple that runs down
+          // the cloth. The pinned edge stays still.
+          '    float gust = 0.74 + 0.26 * sin(uTime * 0.31 + phase * 0.65);',
+          '    float sway = sin(uTime * 1.05 + phase + flap * 2.4 + uv.x * 1.2);',
+          '    float ripple = sin(uTime * 1.72 + phase * 1.25 + flap * 5.6 + uv.x * 2.8);',
+          '    float lift = sin(uTime * 0.84 + phase + uv.x * 1.8);',
+          '    transformed += aDirW * (aData.y * gust * (sway * flap * 1.05 + ripple * free * 0.48));',
+          '    transformed += objectNormal * (aData.z * gust * free * (ripple * 0.82 + lift * 0.38));',
+          '    transformed.y += aData.z * gust * free * lift * 0.16;',
           '  } else {',
           '    float phase = aCrowd.x;',
           '    float ly = aCrowd.y;',
@@ -763,7 +769,7 @@ function makeClothMaterial(
         ].join('\n'),
       );
   };
-  mat.customProgramCacheKey = () => 'quest-cloth-crowd-v2';
+  mat.customProgramCacheKey = () => 'quest-cloth-crowd-v3';
   return mat;
 }
 
@@ -1576,7 +1582,7 @@ function buildStands(
       p.set(mx, my, mz);
       s.set(1.0, bannerH / 4.3, 1);
       m.compose(p, q, s);
-      clothEntries.push({ geo: bannerGeo, matrix: m.clone(), house: houseIdx, amp: 0.14 });
+      clothEntries.push({ geo: bannerGeo, matrix: m.clone(), house: houseIdx, amp: 0.36 });
       // Secondary-colour band near the top of the banner - a thin
       // box in the shared trim pass (visible both sides).
       putTrim(mx, bannerTopY - 0.55, mz, byaw, 2.7, 0.75, 0.06, pair.secondary);
@@ -1593,7 +1599,7 @@ function buildStands(
       p.set(mx, bannerTopY - 0.8, mz);
       s.set(1.5 / 2.7, 1.5 / 4.3, 1);
       m.compose(p, q, s);
-      clothEntries.push({ geo: bannerGeo, matrix: m.clone(), house: houseIndexForPosition(mx, mz), amp: 0.14 });
+      clothEntries.push({ geo: bannerGeo, matrix: m.clone(), house: houseIndexForPosition(mx, mz), amp: 0.32 });
     }
     for (const sideSign of [-1, 1] as const) {
       p.set(cxTop + ixTop * 1.55 + tx * 3.4 * sideSign, railY + 0.72, czTop + izTop * 1.55 + tz * 3.4 * sideSign);
@@ -2047,7 +2053,7 @@ function buildTowers(
     setConstantColor(fg, GOLD_TINT_F);
     goldParts.push(fg);
     // Heraldic drapes on the pitch-facing sides, hanging clear of
-    // the shaft (standoff 2.65·ws beats band protrusion + cloth sway).
+    // the shaft (standoff 2.65·ws beats band protrusion + breeze sway).
     const drapeLen = levels * lvlH - 3;
     const drapeCY = gy + (levels * lvlH) / 2 + 0.6;
     for (const [fx, fz] of faces) {
@@ -2057,7 +2063,7 @@ function buildTowers(
         new THREE.Vector3(cx + fx * 2.68 * ws, drapeCY, cz + fz * 2.68 * ws),
         q, new THREE.Vector3(ws, drapeLen / 15, 1),
       );
-      clothEntries.push({ geo: drapeGeo, matrix: m.clone(), house: houseIdx, amp: 0.26 });
+      clothEntries.push({ geo: drapeGeo, matrix: m.clone(), house: houseIdx, amp: 0.52 });
     }
     // Long swallowtail pennants from the finial crossbar ends,
     // both in the tower's quadrant House.
@@ -2066,7 +2072,7 @@ function buildTowers(
       e.set(0, 0, 0);
       q.setFromEuler(e);
       m.compose(new THREE.Vector3(cx + px2 * rs, penY, cz), q, new THREE.Vector3(rs, rs, rs));
-      clothEntries.push({ geo: pennantGeo, matrix: m.clone(), house: houseIdx, amp: 0.26 });
+      clothEntries.push({ geo: pennantGeo, matrix: m.clone(), house: houseIdx, amp: 0.58 });
     }
   }
   flames.count = fli;
